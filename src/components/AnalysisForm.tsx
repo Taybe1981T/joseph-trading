@@ -20,6 +20,7 @@ import {
   readCustomSymbols, writeCustomSymbols, readHiddenSymbols, writeHiddenSymbols,
   customSymbolsForCategory,
 } from '../lib/customSymbols';
+import { FAVORITE_CATEGORY_ID, FAVORITE_EVENT, favoriteCategory, readFavoriteSymbols, toggleFavoriteSymbol } from '../lib/favoriteSymbols';
 
 interface AnalysisFormProps {
   user: User | null;
@@ -64,6 +65,20 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
   const [showUpgradeOverlay, setShowUpgradeOverlay] = useState(false);
   const [hiddenSymbols, setHiddenSymbols] = useState<string[]>(() => readHiddenSymbols());
   const [customSymbols, setCustomSymbols] = useState<string[]>(() => readCustomSymbols());
+  // One favorites list, scoped per account and synced between computer / phone.
+  const [favorites, setFavorites] = useState<string[]>(() => readFavoriteSymbols(user?.email));
+  const favSet = new Set(favorites.map((s) => String(s).toUpperCase()));
+
+  useEffect(() => {
+    setFavorites(readFavoriteSymbols(user?.email));
+    const sync = () => setFavorites(readFavoriteSymbols(user?.email));
+    window.addEventListener(FAVORITE_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(FAVORITE_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, [user?.email]);
 
   useEffect(() => {
     writeHiddenSymbols(hiddenSymbols);
@@ -107,6 +122,11 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
   const selectedTimeframe = watch("timeframe");
   const selectedStyle = watch("tradingStyle");
   const isRTL = lang === 'ar';
+  const isFavorites = String(selectedType) === FAVORITE_CATEGORY_ID;
+  // Favorites may contain symbols from different markets. Each keeps its own
+  // real market (and market-hours gate) instead of inheriting "favorites".
+  const categoryOf = (sym: string): string => isFavorites ? favoriteCategory(sym) : String(selectedType);
+  const toggleFavorite = (sym: string) => setFavorites(toggleFavoriteSymbol(sym, user?.email));
 
   // Update hidden symbol input when selections change
   useEffect(() => {
@@ -114,7 +134,7 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
   }, [selectedSymbols, setValue]);
 
   const toggleSymbol = (sym: string) => {
-    if (!hasActivePlan && !FREE_SYMBOLS[selectedType]?.includes(sym)) {
+    if (!hasActivePlan && !FREE_SYMBOLS[categoryOf(sym)]?.includes(sym)) {
       setShowUpgradeOverlay(true);
       return;
     }
@@ -126,6 +146,12 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
   const selectAllInCategory = () => {
     if (!hasActivePlan) {
       setShowUpgradeOverlay(true);
+      return;
+    }
+    if (isFavorites) {
+      const all = [...favorites];
+      const areAllSelected = all.length > 0 && all.every(s => selectedSymbols.includes(s));
+      setSelectedSymbols(prev => areAllSelected ? prev.filter(s => !all.includes(s)) : [...new Set([...prev, ...all])]);
       return;
     }
     const allGroupsSymbols = SYMBOL_GROUPS[selectedType]?.flatMap(g => g.symbols) || [];
@@ -146,6 +172,7 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
 
   const removeSymbol = (sym: string, e: React.MouseEvent) => {
     e.stopPropagation();
+    if (isFavorites) { toggleFavorite(sym); setSelectedSymbols(prev => prev.filter(s => s !== sym)); return; }
     if (!hasActivePlan && FREE_SYMBOLS[selectedType]?.includes(sym)) return;
     if (customSymbols.includes(sym)) {
       setCustomSymbols(prev => prev.filter(s => s !== sym));
@@ -211,7 +238,8 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
         if (!manualSymbols.includes(upper)) manualSymbols.push(upper);
         continue;
       }
-      const norm = registerCustomSymbol(raw, data.type);
+      const regType = (isFavorites ? favoriteCategory(raw) : data.type) as MarketType;
+      const norm = registerCustomSymbol(raw, regType);
       const sym = norm?.symbol || upper;
       if (sym && !manualSymbols.includes(sym)) manualSymbols.push(sym);
     }
@@ -219,7 +247,7 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
     if (newCustom.length > 0) setCustomSymbols(prev => [...new Set([...prev, ...newCustom])]);
 
     let allSymbolsToAnalyze = [...new Set([...selectedSymbols, ...manualSymbols])]
-      .filter(s => s && s.length > 1);
+      .filter(s => s && s.length > 1 && !hiddenSymbols.includes(s));
 
     // The crypto universe is a fixed 100 symbols — manual analysis must not exceed it.
     if (data.type === MarketType.CRYPTO && allSymbolsToAnalyze.length > CRYPTO_SCAN_LIMIT) {
@@ -235,7 +263,7 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
     // (US / EU / JP sessions) instead of relying on "any exchange is open";
     // otherwise a US-only batch started during the EU session would return
     // no_entry for every symbol and the results page would look empty.
-    const closedSymbols = allSymbolsToAnalyze.filter(sym => !isSymbolMarketOpen(data.type, sym));
+    const closedSymbols = allSymbolsToAnalyze.filter(sym => !isSymbolMarketOpen(categoryOf(sym), sym));
     if (closedSymbols.length === allSymbolsToAnalyze.length) {
       const suffix = closedSymbols.length ? ` (${closedSymbols.join(', ')})` : '';
       setFormErrors([lang === 'ar'
@@ -245,7 +273,7 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
     }
     if (closedSymbols.length > 0) {
       console.log('[Form] Skipping closed-market symbols:', closedSymbols);
-      allSymbolsToAnalyze = allSymbolsToAnalyze.filter(sym => isSymbolMarketOpen(data.type, sym));
+      allSymbolsToAnalyze = allSymbolsToAnalyze.filter(sym => isSymbolMarketOpen(categoryOf(sym), sym));
     }
 
     // Paid-client analysis quota: 5 analyses per symbol per UTC day, shared
@@ -274,7 +302,7 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
       const batchResult = await analyzeMarketBatch(
         targets.map(sym => ({
           symbol: sym,
-          type: data.type,
+          type: categoryOf(sym) as MarketType,
           timeframe: data.timeframe,
           tradingStyle: data.tradingStyle
         })),
@@ -370,11 +398,16 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
     const type = selectedType;
     let syms = selectedSymbols;
     if (syms.length === 0) {
-      const allGroupsSymbols = SYMBOL_GROUPS[type]?.flatMap(g => g.symbols) || [];
-      const customForType = customSymbolsForCategory(type).filter(s => !allGroupsSymbols.includes(s));
-      syms = [...new Set([...allGroupsSymbols, ...customForType])].filter(s => !hiddenSymbols.includes(s));
-      if (type === MarketType.CRYPTO) syms = syms.slice(0, CRYPTO_SCAN_LIMIT);
-      setSelectedSymbols(syms);
+      if (isFavorites) {
+        syms = [...favorites];
+        setSelectedSymbols(syms);
+      } else {
+        const allGroupsSymbols = SYMBOL_GROUPS[type]?.flatMap(g => g.symbols) || [];
+        const customForType = customSymbolsForCategory(type).filter(s => !allGroupsSymbols.includes(s));
+        syms = [...new Set([...allGroupsSymbols, ...customForType])].filter(s => !hiddenSymbols.includes(s));
+        if (type === MarketType.CRYPTO) syms = syms.slice(0, CRYPTO_SCAN_LIMIT);
+        setSelectedSymbols(syms);
+      }
     }
     const data: FormValues = {
       symbol: syms.join(', '),
@@ -610,6 +643,33 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
                 </AnimatePresence>
               </div>
             ))}
+            {/* Favorites list — selected on both computer and phone for manual or automatic analysis. */}
+            <div key={FAVORITE_CATEGORY_ID} className="relative">
+              <button
+                type="button"
+                onClick={() => { setValue("type", FAVORITE_CATEGORY_ID as MarketType); setActiveDropdown(null); }}
+                className={cn(
+                  "w-full flex items-center justify-between p-4 md:p-5 rounded-[1.5rem] md:rounded-[2rem] border-2 transition-all min-h-[88px] md:min-h-0",
+                  isFavorites
+                    ? "border-emerald-400 bg-emerald-100 text-black shadow-[0_0_30px_rgba(16,185,129,0.15)] scale-[1.02]"
+                    : "border-black/10 bg-[#F59E0B] text-black hover:bg-[#d97706]"
+                )}
+              >
+                <div className="flex items-center gap-2 md:gap-3 min-w-0 flex-1">
+                  <div className={cn("p-2.5 rounded-xl flex-shrink-0", isFavorites ? "bg-emerald-500 text-white" : "bg-black/10 text-black")}>
+                    <Star size={18} fill={isFavorites ? 'currentColor' : 'none'} />
+                  </div>
+                  <div className="flex flex-col items-start min-w-0 flex-1">
+                    <span className="text-[13px] md:text-base font-black uppercase tracking-widest text-black leading-tight whitespace-normal break-words">
+                      {lang === 'ar' ? 'المفضلة' : 'Favorites'}
+                    </span>
+                    <span className="text-[10px] md:text-xs font-bold text-black/60 uppercase leading-tight">
+                      {favorites.length} {lang === 'ar' ? 'رمز' : 'symbols'}
+                    </span>
+                  </div>
+                </div>
+              </button>
+            </div>
           </div>
         </div>
 
@@ -650,14 +710,16 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
           <div className="space-y-6 pt-6 h-[400px] overflow-y-auto px-2 custom-scrollbar">
             {/* Symbol Groups & Browse */}
             <div className="space-y-8">
-              {(!hasActivePlan ? (() => {
+              {(isFavorites ? [{ label: 'favorites', symbols: favorites }] : (!hasActivePlan ? (() => {
                 const freeSyms = FREE_SYMBOLS[selectedType] || [];
                 return [{ label: lang === 'ar' ? 'أشهر الرموز' : 'Popular Free', symbols: freeSyms }];
-              })() : SYMBOL_GROUPS[selectedType])?.map((group, index, arr) => {
-                let groupSymbols = hasActivePlan ? group.symbols.filter(sym => !hiddenSymbols.includes(sym)) : [...group.symbols];
+              })() : SYMBOL_GROUPS[selectedType]))?.map((group, index, arr) => {
+                let groupSymbols = isFavorites
+                  ? [...group.symbols]
+                  : hasActivePlan ? group.symbols.filter(sym => !hiddenSymbols.includes(sym)) : [...group.symbols];
                 
                 // Append custom symbols to the last group of the category (only for active plan)
-                if (index === arr.length - 1 && hasActivePlan) {
+                if (!isFavorites && index === arr.length - 1 && hasActivePlan) {
                   const allGroupsSymbols = SYMBOL_GROUPS[selectedType]?.flatMap(g => g.symbols) || [];
                   const customForType = customSymbolsForCategory(selectedType).filter(s =>
                     !hiddenSymbols.includes(s) && !allGroupsSymbols.includes(s)
@@ -687,7 +749,17 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
                           >
                             {sym}
                           </button>
-                          {hasActivePlan && (
+                          {/* Star on the LEFT: tap to add/remove this symbol from the shared favorites list. */}
+                          <button
+                            type="button"
+                            title={favSet.has(sym) ? (lang === 'ar' ? 'إزالة من المفضلة' : 'Remove from favorites') : (lang === 'ar' ? 'إضافة إلى المفضلة' : 'Add to favorites')}
+                            onClick={(e) => { e.stopPropagation(); toggleFavorite(sym); }}
+                            className="absolute left-1 top-1 w-4 h-4 rounded-full flex items-center justify-center z-10 shadow-sm bg-black/30"
+                            style={{ color: favSet.has(sym) ? '#F59E0B' : '#6B7280' }}
+                          >
+                            <Star size={13} fill={favSet.has(sym) ? '#F59E0B' : 'none'} />
+                          </button>
+                          {hasActivePlan && !isFavorites && (
                           <button
                             type="button"
                             onClick={(e) => removeSymbol(sym, e)}
@@ -731,8 +803,10 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
                 {searchTerm && (
                   <div className="flex flex-wrap gap-2 max-h-40 overflow-y-auto p-2 bg-black/20 rounded-2xl border border-white/5">
                     {(() => {
-                      const results = ALL_SYMBOLS_DB[selectedType]
-                        ?.filter(s => s.toLowerCase().includes(searchTerm.toLowerCase())) || [];
+                      const results = (isFavorites
+                        ? favorites
+                        : ALL_SYMBOLS_DB[selectedType] || [])
+                        .filter(s => s.toLowerCase().includes(searchTerm.toLowerCase()));
 
                       return (
                         <>
@@ -742,9 +816,13 @@ export default function AnalysisForm({ user, onBegin, onProgress, onResult, onEr
                               type="button"
                               onClick={() => {
                                 if (!hasActivePlan) { setShowUpgradeOverlay(true); return; }
-                                setHiddenSymbols(prev => prev.filter(s => s !== sym));
-                                if (!customSymbols.includes(sym)) {
-                                  setCustomSymbols(prev => [...prev, sym]);
+                                if (isFavorites) {
+                                  toggleSymbol(sym);
+                                } else {
+                                  setHiddenSymbols(prev => prev.filter(s => s !== sym));
+                                  if (!customSymbols.includes(sym)) {
+                                    setCustomSymbols(prev => [...prev, sym]);
+                                  }
                                 }
                                 setSearchTerm("");
                               }}

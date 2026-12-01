@@ -4,6 +4,7 @@ import { AnalysisResult } from '../../types';
 import { Language } from '../../lib/i18n';
 import { useMobileMode, mobileT } from '../../lib/mobileMode';
 import { dedupeSignals, getSymbolCategory, topPerCategory } from '../../lib/signalFeed';
+import { FAVORITE_EVENT, readFavoriteSymbols, toggleFavoriteSymbol } from '../../lib/favoriteSymbols';
 import { getStatus, subscribe as subscribeRateLimit } from '../../services/rateLimitTracker';
 import { MobileSignalCard } from './MobileSignalCard';
 
@@ -41,17 +42,19 @@ export function MobileHome({
     const iv = setInterval(apply, 1000);
     return () => { unsub(); clearInterval(iv); };
   }, []);
-  const [favorites, setFavorites] = useState<string[]>(() => {
-    try { return JSON.parse(localStorage.getItem('mobile_favorites') || '[]'); } catch { return []; }
-  });
+  // Same favorites list as Manual Analysis and Radar on both platforms.
+  const [favorites, setFavorites] = useState<string[]>(() => readFavoriteSymbols());
+  useEffect(() => {
+    const sync = () => setFavorites(readFavoriteSymbols());
+    window.addEventListener(FAVORITE_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(FAVORITE_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
-  const toggleFavorite = (symbol: string) => {
-    setFavorites((prev) => {
-      const next = prev.includes(symbol) ? prev.filter((s) => s !== symbol) : [...prev, symbol];
-      try { localStorage.setItem('mobile_favorites', JSON.stringify(next)); } catch {}
-      return next;
-    });
-  };
+  const toggleFavorite = (symbol: string) => setFavorites(toggleFavoriteSymbol(symbol));
 
   // Group by category → Top 3 by confidence (same rule as desktop finalyze:top_signals).
   // FIX: stable fixed order + stable inner order so categories never flicker
@@ -83,7 +86,8 @@ export function MobileHome({
   // canonical Top-3-per-category set, so the number of displayed signals always
   // equals the number of auto-opened trades (no extra un-traded cards).
   const favoriteSignals = React.useMemo(() => {
-    return canonical.filter((s) => favorites.includes(s.symbol));
+    const favSet = new Set(favorites.map((s) => String(s).toUpperCase()));
+    return canonical.filter((s) => favSet.has(String(s.symbol || '').toUpperCase()));
   }, [canonical, favorites]);
   return (
     <div className="mt5-page-container">
@@ -251,7 +255,7 @@ export function MobileHome({
               onRemove={onRemove}
               canManage={isDev || hasPlan}
               onToggleFavorite={toggleFavorite}
-              isFavorite={favorites.includes(r.symbol)}
+              isFavorite={favorites.some((f) => String(f).toUpperCase() === String(r.symbol || '').toUpperCase())}
             />
           ))}
         </div>

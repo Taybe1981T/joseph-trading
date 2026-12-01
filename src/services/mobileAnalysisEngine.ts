@@ -16,6 +16,7 @@ import {
   readHiddenSymbols, writeHiddenSymbols, clearHiddenSymbols, detectSymbolCategory,
 } from '../lib/customSymbols';
 import { initAudio, playStart, playCompletion, playCategoryChange, playFail, playSuccess } from '../lib/audioEngine';
+import { FAVORITE_CATEGORY_ID, favoriteCategory, readFavoriteSymbols } from '../lib/favoriteSymbols';
 
 export interface MobileProgress {
   current: string; total: number; index: number; failed: number; exchange?: string; category?: string;
@@ -96,25 +97,24 @@ export function getMobileSymbolGroups(): { id: string; label: string; symbols: s
     }).filter((g) => g.symbols.length > 0);
     // Desktop parity: custom symbols merged per category via ALL_SYMBOLS_DB.
     // Truly new symbols (any Binance pair / any TradingView symbol) are placed in
-    // the category they were registered under. Symbols with no registered
-    // category go to "Custom" ONLY — they used to be appended to every category,
-    // which is what pushed crypto past its 100-symbol limit.
+    // the category they were registered under. A symbol with no registered
+    // category is routed by its own market — the phone has NO "Custom" group.
     const allKnown = new Set<string>();
     for (const v of Object.values(ALL_SYMBOLS_DB as any)) for (const s of (v as string[])) allKnown.add(s);
     for (const g of out) for (const s of g.symbols) allKnown.add(s);
     const tvMap = readCustomTvMap();
     const extraCustom = custom.filter((s) => !hidden.includes(s) && !allKnown.has(s));
     for (const g of out) {
-      if (g.id === 'crypto' || g.id === 'custom') continue;
-      const extras = extraCustom.filter((s) => tvMap[s.toUpperCase()]?.category === g.id);
+      // Crypto stays exactly the curated 100-symbol universe on the phone.
+      if (g.id === 'crypto') continue;
+      const extras = extraCustom.filter((s) => {
+        const mapped = tvMap[s.toUpperCase()]?.category;
+        return (mapped || detectMobileType(s)) === g.id;
+      });
       if (extras.length) g.symbols = [...g.symbols, ...extras];
     }
-    // Custom crypto entries stay reachable under "Custom" but never join the
-    // fixed 100-symbol crypto category.
-    const cryptoCustom = extraCustom.filter((s) => tvMap[s.toUpperCase()]?.category === 'crypto');
-    const unmapped = extraCustom.filter((s) => !tvMap[s.toUpperCase()]?.category);
-    const customSyms = [...new Set([...cryptoCustom, ...unmapped])];
-    if (customSyms.length) out.push({ id: 'custom', label: 'Custom', symbols: customSyms });
+    // Favorites replace the removed "Custom" category as the extra selectable
+    // list on the phone (added by MobileManualSheet / MobileRadarSettings).
     return out;
   } catch { return []; }
 }
@@ -321,13 +321,29 @@ export async function runMobileRadar(uid: string, email: string, onProg?: (p: Mo
   const lang = readMobileLang();
   try { initAudio(); } catch {}
   try { playStart(Math.max(0, Math.min(1, Number((auto as any).volume ?? 0.5)))); } catch {}
-  // Unified symbol source: same groups as Manual Analysis (SYMBOL_GROUPS flatMap + custom symbols, minus hidden)
+  // Unified symbol source: same groups as Manual Analysis (SYMBOL_GROUPS flatMap + custom symbols, minus hidden).
+  // The phone has no Custom category; favorites are routed into their real market.
   const groups = getMobileSymbolGroups();
+  const favSyms = readFavoriteSymbols(email || '');
+  const favByCat: Record<string, string[]> = {};
+  for (const fs of favSyms) {
+    const c = favoriteCategory(fs);
+    (favByCat[c] || (favByCat[c] = [])).push(fs);
+  }
   const rawCat = auto.category || 'all';
-  // FIX: stable fixed order (forex → crypto → stocks → metals → custom) so the
-  // radar always scans in the requested order instead of storage order.
-  const FIXED_ORDER = ['forex', 'crypto', 'stocks', 'metals', 'custom'];
-  const wanted = rawCat === 'all' ? FIXED_ORDER : rawCat.split(',').filter(Boolean);
+  // FIX: stable fixed order (forex → crypto → stocks → metals) so the radar
+  // always scans in the requested order instead of storage order.
+  const FIXED_ORDER = ['forex', 'crypto', 'stocks', 'metals'];
+  const rawWanted = rawCat === 'all' ? FIXED_ORDER : rawCat.split(',').filter(Boolean);
+  const wantsFavorites = rawWanted.includes(FAVORITE_CATEGORY_ID);
+  const wanted = rawWanted.filter((c) => c !== FAVORITE_CATEGORY_ID);
+  // A favorites-only selection still scans each favorite inside its own market,
+  // so the same weekend / exchange-hours gates as the desktop keep applying.
+  if (wantsFavorites) {
+    for (const c of FIXED_ORDER) {
+      if ((favByCat[c] || []).length && !wanted.includes(c)) wanted.push(c);
+    }
+  }
   const catSet = FIXED_ORDER.filter((c) => wanted.includes(c))
     .concat(wanted.filter((c) => !FIXED_ORDER.includes(c)));
   const jobs: { cat: string; syms: string[]; exKey?: any }[] = [];
@@ -337,30 +353,34 @@ export async function runMobileRadar(uid: string, email: string, onProg?: (p: Mo
   const weekend = utcDay === 0 || utcDay === 6;
   for (const cat of catSet) {
     const g = groups.find((x) => x.id === cat);
-    if (!g) continue;
-    if (cat === 'custom') {
-      // Custom symbols follow the market they belong to: at the weekend only the
-      // crypto ones are scanned (desktop merges them into their own category).
-      const syms = weekend
-        ? g.symbols.filter((s) => detectMobileType(s) === MarketType.CRYPTO)
-        : g.symbols;
-      if (syms.length) jobs.push({ cat, syms });
-      continue;
-    }
+    const favs = wantsFavorites ? (favByCat[cat] || []) : [];
+    if (!g && !favs.length) continue;
     if (cat !== 'crypto' && weekend) continue;
     if (cat === 'stocks') {
       // Never scan stocks outside their session (desktop: getOpenStockExchanges).
-      for (const ex of getOpenStockExchanges()) jobs.push({ cat, syms: ex.symbols as string[], exKey: ex.key });
+      const stockJobs = getOpenStockExchanges().map((ex) => ({
+        cat, exKey: ex.key, base: ex.symbols as string[],
+      }));
+      for (const j of stockJobs) {
+        const regional = new Set<string>(j.base);
+        jobs.push({ cat, exKey: j.exKey, syms: [...new Set([...j.base, ...favs.filter((s) => regional.has(s))])] });
+      }
+      // An explicitly chosen favorite that is not in any open exchange list is
+      // still analyzed (in the first job); it must not silently disappear.
+      const known = new Set(stockJobs.flatMap((j) => j.base));
+      const orphans = favs.filter((s) => !known.has(s));
+      const first = jobs.findIndex((j) => j.cat === 'stocks');
+      if (orphans.length && first >= 0) jobs[first].syms = [...new Set([...jobs[first].syms, ...orphans])];
       continue;
     }
     // FULL category list — the crypto category is EXACTLY the curated 100-symbol
     // universe (never more, even if custom symbols were registered).
     if (cat === 'crypto') {
-      const cryptoSyms = [...new Set(g.symbols)].slice(0, CRYPTO_SCAN_LIMIT);
+      const cryptoSyms = [...new Set([...(g ? g.symbols : []), ...favs])].slice(0, CRYPTO_SCAN_LIMIT);
       if (cryptoSyms.length) jobs.push({ cat, syms: cryptoSyms });
       continue;
     }
-    jobs.push({ cat, syms: [...new Set(g.symbols)] });
+    jobs.push({ cat, syms: [...new Set([...(g ? g.symbols : []), ...favs])] });
   }
   // Flatten the jobs into ONE ordered plan. The same deterministic order is
   // rebuilt on every run, so a refresh can resume at the exact symbol where the

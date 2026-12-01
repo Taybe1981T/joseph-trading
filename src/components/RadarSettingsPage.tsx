@@ -4,6 +4,7 @@ import { Zap, Activity, Layers, Sparkles, Clock, Music, Volume2, CheckCircle, Cr
 import { AutoAnalysisSettings } from '../types';
 import { Language } from '../lib/i18n';
 import { playStart, playSuccess, playFail, playCompletion } from '../lib/audioEngine';
+import { FAVORITE_CATEGORY_ID, FAVORITE_EVENT, readFavoriteSymbols } from '../lib/favoriteSymbols';
 
 const cn = (...classes: any[]) => classes.filter(Boolean).join(' ');
 
@@ -28,9 +29,20 @@ export default function RadarSettingsPage({ autoSettings, onAutoSettingsChange, 
     setTimeout(() => setSaved(false), 2000);
   };
 
+  const MARKET_IDS = ['forex', 'crypto', 'stocks', 'metals'];
   const selectedList = autoSettings.category === 'all'
-    ? ['forex', 'crypto', 'stocks', 'metals']
+    ? [...MARKET_IDS]
     : (autoSettings.category || 'all').split(',');
+  const [favoriteCount, setFavoriteCount] = useState(() => readFavoriteSymbols().length);
+  useEffect(() => {
+    const sync = () => setFavoriteCount(readFavoriteSymbols().length);
+    window.addEventListener(FAVORITE_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(FAVORITE_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   // Clients (free OR paid) may use Day Trading only. The rest of the strategies
   // are developer-only, so a stored scalping/swing value is normalized back.
@@ -180,7 +192,8 @@ export default function RadarSettingsPage({ autoSettings, onAutoSettingsChange, 
             { id: 'forex', label: lang === 'ar' ? 'فوركس' : 'Forex' },
             { id: 'crypto', label: lang === 'ar' ? 'كريبتو' : 'Crypto' },
             { id: 'stocks', label: lang === 'ar' ? 'الأسهم' : 'Stocks' },
-            { id: 'metals', label: lang === 'ar' ? 'معادن' : 'Metals' }
+            { id: 'metals', label: lang === 'ar' ? 'معادن' : 'Metals' },
+            { id: FAVORITE_CATEGORY_ID, label: lang === 'ar' ? 'المفضلة' : 'Favorites' }
           ].map((cat) => {
             const isSelected = selectedList.includes(cat.id);
             return (
@@ -193,14 +206,22 @@ export default function RadarSettingsPage({ autoSettings, onAutoSettingsChange, 
                   } else {
                     newList.push(cat.id);
                   }
-                  onAutoSettingsChange({ ...autoSettings, category: (newList.length === 4 ? 'all' : newList.join(',')) as any });
+                  const marketsSelected = MARKET_IDS.filter(id => newList.includes(id)).length;
+                  const value = marketsSelected === 4 && !newList.includes(FAVORITE_CATEGORY_ID)
+                    ? 'all'
+                    : newList.join(',');
+                  onAutoSettingsChange({ ...autoSettings, category: value as any });
                 }}
                 className={cn(
                   "flex items-center justify-between px-4 py-3.5 rounded-2xl text-xs font-black border-2 transition-all w-full",
                   isSelected ? 'bg-primary/10 border-primary text-primary' : 'bg-brand-bg border-brand-text/5 text-brand-muted'
                 )}
               >
-                <span>{cat.label}</span>
+                <span className="flex items-center gap-1.5">
+                  {cat.id === FAVORITE_CATEGORY_ID && <Star size={13} className="text-[#F59E0B]" fill={isSelected ? '#F59E0B' : 'none'} />}
+                  {cat.label}
+                  {cat.id === FAVORITE_CATEGORY_ID && <span className="opacity-60">({favoriteCount})</span>}
+                </span>
                 <div className={cn("w-4 h-4 rounded-md border flex items-center justify-center transition-all", isSelected ? "border-primary bg-primary text-white" : "border-brand-text/20")}>
                   {isSelected && <span className="text-[10px] leading-none font-bold">✓</span>}
                 </div>

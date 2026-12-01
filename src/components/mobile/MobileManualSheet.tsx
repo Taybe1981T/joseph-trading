@@ -1,8 +1,9 @@
 import React, { useState, useMemo, useEffect } from 'react';
-import { Play, Search, Loader2, CheckCircle2, XCircle, Plus, Trash2, Zap, Clock } from 'lucide-react';
+import { Play, Search, Loader2, CheckCircle2, XCircle, Plus, Trash2, Zap, Clock, Star } from 'lucide-react';
 import { AnalysisResult, MarketType, TradingStyle } from '../../types';
 import { MobileProgress, runMobileManual, readMobileAuto, getMobileSymbolGroups, getMobileAllSymbols, addMobileCustomSymbol, unhideMobileSymbol, detectMobileType } from '../../services/mobileAnalysisEngine';
 import { initAudio, playCompletion, playFail, playSuccess } from '../../lib/audioEngine';
+import { FAVORITE_CATEGORY_ID, FAVORITE_EVENT, readFavoriteSymbols, toggleFavoriteSymbol } from '../../lib/favoriteSymbols';
 import { TIMEFRAMES, TRADING_STYLES, FREE_SYMBOLS, CRYPTO_SCAN_LIMIT } from '../../constants';
 import { Language } from '../../lib/i18n';
 import { mobileT, isMobilePlanClient, useMobileMode } from '../../lib/mobileMode';
@@ -49,6 +50,18 @@ export function MobileManualSheet({ lang, onClose, onDone }: Props) {
   const [quotaMsg, setQuotaMsg] = useState<string | null>(null);
   const [customInput, setCustomInput] = useState('');
   const [hiddenTick, setHiddenTick] = useState(0);
+  const [favorites, setFavorites] = useState<string[]>(() => readFavoriteSymbols());
+  const [favTick, setFavTick] = useState(0);
+  const favSet = useMemo(() => new Set(favorites.map((s) => String(s).toUpperCase())), [favorites]);
+  useEffect(() => {
+    const sync = () => { setFavorites(readFavoriteSymbols()); setFavTick((t) => t + 1); };
+    window.addEventListener(FAVORITE_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(FAVORITE_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
 
   // Keep the manual frame locked to the radar frame for a client, even if the
   // radar settings were changed while this sheet was open.
@@ -67,6 +80,7 @@ export function MobileManualSheet({ lang, onClose, onDone }: Props) {
   const timeframeChoices = isDev ? TIMEFRAMES : TIMEFRAMES.filter((t) => t.id === '1d');
 
   const allCategorySymbols = useMemo(() => {
+    if (selectedType === FAVORITE_CATEGORY_ID) return [...new Set(readFavoriteSymbols())];
     const g = groups.find((x) => x.id === selectedType);
     const groupSyms = g ? g.symbols : [];
     // Desktop parity: the same full selectable list (curated groups + THIS
@@ -74,7 +88,7 @@ export function MobileManualSheet({ lang, onClose, onDone }: Props) {
     const extra = customSymbolsForCategory(selectedType).filter(s => !groupSyms.includes(s));
     const all = [...new Set([...groupSyms, ...extra])];
     return selectedType === 'crypto' ? all.slice(0, CRYPTO_SCAN_LIMIT) : all;
-  }, [groups, selectedType]);
+  }, [groups, selectedType, favTick]);
 
   const hidden: string[] = useMemo(() => readHiddenSymbols(), [hiddenTick]);
 
@@ -92,8 +106,9 @@ export function MobileManualSheet({ lang, onClose, onDone }: Props) {
   }, []);
 
   const visibleSymbols = useMemo(() => {
-    return allCategorySymbols.filter(s => !hidden.includes(s) && s.toLowerCase().includes(q.toLowerCase()));
-  }, [allCategorySymbols, hidden, q]);
+    const isFavorites = selectedType === FAVORITE_CATEGORY_ID;
+    return allCategorySymbols.filter(s => (isFavorites || !hidden.includes(s)) && s.toLowerCase().includes(q.toLowerCase()));
+  }, [allCategorySymbols, hidden, q, selectedType]);
 
   // Expanded suggestions: ALL symbols across the 4 category markets + custom + hidden (desktop parity)
   const suggestions = useMemo(() => {
@@ -140,9 +155,17 @@ export function MobileManualSheet({ lang, onClose, onDone }: Props) {
     setSelectedSymbols(prev => prev.includes(sym) ? prev.filter(s => s !== sym) : [...prev, sym]);
   };
 
+  // The star on the LEFT of a symbol adds/removes it from this account's
+  // favorites list. Favorites are selectable here (manual) and in the radar.
+  const toggleFavorite = (sym: string) => {
+    setFavorites(toggleFavoriteSymbol(sym));
+    setFavTick((t) => t + 1);
+  };
+
   const selectAllInCategory = () => {
     if (!paid) return;
-    const all = allCategorySymbols.filter(s => !hidden.includes(s));
+    const isFavorites = selectedType === FAVORITE_CATEGORY_ID;
+    const all = allCategorySymbols.filter(s => isFavorites || !hidden.includes(s));
     const areAllSelected = all.length > 0 && all.every(s => selectedSymbols.includes(s));
     if (areAllSelected) {
       setSelectedSymbols(prev => prev.filter(s => !all.includes(s)));
@@ -153,6 +176,7 @@ export function MobileManualSheet({ lang, onClose, onDone }: Props) {
 
   const removeSymbol = (sym: string) => {
     setSelectedSymbols(prev => prev.filter(s => s !== sym));
+    if (selectedType === FAVORITE_CATEGORY_ID) { toggleFavorite(sym); return; }
     try { removeCustomTvEntry(sym); } catch {}
     const custom = readCustomSymbols();
     if (custom.includes(sym)) {
@@ -173,7 +197,7 @@ export function MobileManualSheet({ lang, onClose, onDone }: Props) {
   };
 
   const analyze = async () => {
-    const allSyms = [...new Set(selectedSymbols)];
+    const allSyms = [...new Set(selectedSymbols)].filter((s) => !hidden.includes(s));
     if (busy || allSyms.length === 0) return;
     setQuotaMsg(null);
     setCancelled(false);
@@ -238,6 +262,10 @@ export function MobileManualSheet({ lang, onClose, onDone }: Props) {
               </button>
             );
           })}
+          <button key={FAVORITE_CATEGORY_ID} onClick={() => { setSelectedType(FAVORITE_CATEGORY_ID); setQ(''); }}
+            style={{ display: 'flex', alignItems: 'center', gap: 4, padding: '8px 14px', borderRadius: 999, border: '1px solid ' + (selectedType === FAVORITE_CATEGORY_ID ? '#F59E0B' : '#2a2a2a'), background: selectedType === FAVORITE_CATEGORY_ID ? 'rgba(245,158,11,0.15)' : '#0a0a0a', color: selectedType === FAVORITE_CATEGORY_ID ? '#F59E0B' : '#888', fontSize: 13, fontWeight: 800, cursor: 'pointer' }}>
+            <Star size={13} fill={selectedType === FAVORITE_CATEGORY_ID ? '#F59E0B' : 'none'} /> {mobileT(lang, 'Favorites', 'المفضلة')}
+          </button>
         </div>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8, marginBottom: 12 }}>
           <div>
@@ -326,9 +354,16 @@ export function MobileManualSheet({ lang, onClose, onDone }: Props) {
           {visibleSymbols.map((s) => {
             const on = selectedSymbols.includes(s);
             const locked = !paid && !FREE_ALL.includes(s);
+            const isFav = favSet.has(s);
             return (
               <div key={s} onClick={() => { if (!locked) toggleSymbol(s); }}
-                style={{ position: 'relative', padding: '10px 6px', borderRadius: 10, border: '1px solid ' + (on ? '#F59E0B' : '#2a2a2a'), background: locked ? '#151515' : on ? 'rgba(245,158,11,0.15)' : '#0a0a0a', color: locked ? '#555' : on ? '#F59E0B' : '#ddd', fontSize: 12, fontWeight: 800, cursor: locked ? 'not-allowed' : 'pointer', textAlign: 'center', opacity: locked ? 0.55 : 1 }}>
+                style={{ position: 'relative', padding: '10px 16px', borderRadius: 10, border: '1px solid ' + (on ? '#F59E0B' : '#2a2a2a'), background: locked ? '#151515' : on ? 'rgba(245,158,11,0.15)' : '#0a0a0a', color: locked ? '#555' : on ? '#F59E0B' : '#ddd', fontSize: 12, fontWeight: 800, cursor: locked ? 'not-allowed' : 'pointer', textAlign: 'center', opacity: locked ? 0.55 : 1 }}>
+                {/* Yellow star on the LEFT makes any symbol part of the shared favorites list. */}
+                <span onClick={(e) => { e.stopPropagation(); toggleFavorite(s); }}
+                  title={isFav ? (isAr ? 'إزالة من المفضلة' : 'Remove from favorites') : (isAr ? 'إضافة إلى المفضلة' : 'Add to favorites')}
+                  style={{ position: 'absolute', left: 4, top: '50%', transform: 'translateY(-50%)', color: isFav ? '#F59E0B' : '#555', cursor: 'pointer', display: 'flex' }}>
+                  <Star size={12} fill={isFav ? '#F59E0B' : 'none'} />
+                </span>
                 {on && <span style={{ position: 'absolute', top: 3, right: 5, fontSize: 10, color: '#F59E0B' }}>✓</span>}
                 {locked && <span style={{ position: 'absolute', top: 3, right: 5, fontSize: 10 }}>🔒</span>}
                 {s}

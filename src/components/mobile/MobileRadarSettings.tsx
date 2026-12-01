@@ -1,10 +1,11 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Zap, Layers, Sparkles, Clock, Music } from 'lucide-react';
+import { Zap, Layers, Sparkles, Clock, Music, Star } from 'lucide-react';
 import { Language } from '../../lib/i18n';
 import { mobileT, useMobileMode, isMobilePlanClient, detectMobileMode } from '../../lib/mobileMode';
 import { getMobileSymbolGroups, isMobileRadarOn, startMobileRadar, stopMobileRadar, subscribeMobileRadar } from '../../services/mobileAnalysisEngine';
 import { DEV_SETTINGS_EVENT } from '../../services/devSettingsSync';
 import { toggleRadarCategory } from '../../lib/mobileRadarCategories';
+import { FAVORITE_CATEGORY_ID, FAVORITE_EVENT, readFavoriteSymbols } from '../../lib/favoriteSymbols';
 
 interface AutoSettings {
   isEnabled: boolean; interval: number; timeframe: string; category: string;
@@ -51,6 +52,22 @@ export function MobileRadarSettings({ lang, saveTick = 0 }: { lang: Language; sa
     setRadarOn((prev) => (prev === running ? prev : running));
   }), []);
   const [groups, setGroups] = useState(getMobileSymbolGroups);
+  const [favorites, setFavorites] = useState<string[]>(() => readFavoriteSymbols());
+  // Favorites are the replacement for the removed "Custom" category on the
+  // phone. They are a selectable radar list on BOTH platforms.
+  useEffect(() => {
+    const sync = () => setFavorites(readFavoriteSymbols());
+    window.addEventListener(FAVORITE_EVENT, sync);
+    window.addEventListener('storage', sync);
+    return () => {
+      window.removeEventListener(FAVORITE_EVENT, sync);
+      window.removeEventListener('storage', sync);
+    };
+  }, []);
+  const radarGroups = useMemo(() => [
+    ...groups,
+    { id: FAVORITE_CATEGORY_ID, label: isAr ? 'المفضلة' : 'Favorites', symbols: favorites },
+  ], [groups, favorites, isAr]);
   // Developer settings are ONE shared account: a change made on the desktop
   // (or another phone) re-reads here instantly instead of waiting for a reload.
   useEffect(() => {
@@ -93,7 +110,7 @@ export function MobileRadarSettings({ lang, saveTick = 0 }: { lang: Language; sa
     if (!isDev && s.timeframe !== '1d') commit({ timeframe: '1d' });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isPaidClient, s.timeframe]);
-  const groupIds = useMemo(() => groups.map((g) => g.id), [groups]);
+  const groupIds = useMemo(() => radarGroups.map((g) => g.id), [radarGroups]);
   const selectedList = useMemo(
     () => s.category === 'all' ? groupIds : String(s.category || '').split(',').filter((x) => groupIds.includes(x)),
     [s.category, groupIds],
@@ -136,12 +153,16 @@ export function MobileRadarSettings({ lang, saveTick = 0 }: { lang: Language; sa
 
 <Row icon={<Layers size={16} style={{ color: '#F59E0B' }} />} label={mobileT(lang, 'Market', 'السوق')}>
         <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-          {groups.map((c) => {
+          {radarGroups.map((c) => {
             const on = selectedList.includes(c.id);
+            const isFav = c.id === FAVORITE_CATEGORY_ID;
             return (
               <button key={c.id} type="button" onMouseDown={(e) => e.preventDefault()} onClick={(e) => { e.stopPropagation(); toggleCat(c.id); }}
                 style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '12px 14px', borderRadius: 12, border: '1px solid ' + (on ? '#10B981' : '#2a2a2a'), background: on ? 'rgba(16,185,129,0.12)' : '#0a0a0a', color: on ? '#00ff88' : '#888', fontSize: 13, fontWeight: 800, cursor: 'pointer', minHeight: 52 }}>
-                <span>{isAr ? c.label : c.label}</span>
+                <span style={{ display: 'flex', alignItems: 'center', gap: 5 }}>
+                  {isFav && <Star size={14} fill={on ? '#F59E0B' : 'none'} style={{ color: '#F59E0B' }} />}
+                  <span>{c.label}</span>
+                </span>
                 <span style={{ width: 16, height: 16, borderRadius: 4, border: '1px solid ' + (on ? '#10B981' : '#444'), background: on ? '#10B981' : 'transparent', color: '#fff', fontSize: 10, display: 'flex', alignItems: 'center', justifyContent: 'center' }}>{on ? '✓' : ''}</span>
               </button>
             );

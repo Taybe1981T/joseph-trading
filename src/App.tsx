@@ -23,6 +23,7 @@ import AnalysisDetailPage from './components/AnalysisDetailPage';
 import { AnalysisResult, StrategySettings, AutoAnalysisSettings, MarketType, TradingStyle, SignalType } from './types';
 import { DEFAULT_STRATEGY_SETTINGS, DEFAULT_AUTO_SETTINGS, SYMBOL_CATEGORIES, ALL_SYMBOLS_DB, SYMBOL_GROUPS, FREE_SYMBOLS, STOCKS_BY_EXCHANGE, CRYPTO_SCAN_LIMIT, mergeStrategySettings, needsGoldenWindowMigration } from './constants';
 import { getOpenStockExchanges, exchangeLabel, StockExchangeKey } from './lib/marketHours';
+import { FAVORITE_CATEGORY_ID, favoriteCategory, readFavoriteSymbols } from './lib/favoriteSymbols';
 import { applyRetraceAllCategoriesMigration } from './lib/retraceMigration';
 import { Language, translations } from './lib/i18n';
 import { analyzeMarket } from './services/geminiService';
@@ -1977,9 +1978,22 @@ const isDeveloperSession = () => {
     // Play start alert sound
     try { playAudio('start'); } catch {}
 
-    const rawCats = s.category === 'all'
-      ? Object.keys(SYMBOL_CATEGORIES) as (keyof typeof SYMBOL_CATEGORIES)[]
-      : (s.category || 'all').split(',') as (keyof typeof SYMBOL_CATEGORIES)[];
+    const rawCatsRaw = (s.category === 'all'
+      ? Object.keys(SYMBOL_CATEGORIES)
+      : (s.category || 'all').split(',')) as string[];
+    // The Favorites list is a selectable radar category on BOTH platforms.
+    // It is expanded into the real markets of its symbols so market-hours and
+    // exchange-session gates keep applying exactly as in a normal scan.
+    const favSelected = rawCatsRaw.includes(FAVORITE_CATEGORY_ID);
+    const favSyms = readFavoriteSymbols(user?.email || null);
+    const favByCat: Record<string, string[]> = {};
+    for (const fs of favSyms) {
+      const c = favoriteCategory(fs);
+      (favByCat[c] || (favByCat[c] = [])).push(fs);
+    }
+    const explicitCats = rawCatsRaw.filter((c) => c && c !== FAVORITE_CATEGORY_ID && c !== 'all');
+    const catsRaw = favSelected ? [...explicitCats, ...Object.keys(favByCat)] : explicitCats;
+    const favOnlyCats = new Set(favSelected ? Object.keys(favByCat).filter((c) => !explicitCats.includes(c)) : []);
 
     // Enforce a FIXED category order regardless of how they were saved/selected:
     // forex → crypto → stocks → metals. Without this, a multi-category scan
@@ -1987,7 +2001,7 @@ const isDeveloperSession = () => {
     // order. Sorting by the canonical SYMBOL_CATEGORIES key order keeps the
     // radar strictly sequential as the user expects.
     const catOrder = Object.keys(SYMBOL_CATEGORIES) as string[];
-    const cats = [...new Set(rawCats.map(c => String(c).trim()).filter(Boolean))]
+    const cats = [...new Set(catsRaw.map(c => String(c).trim()).filter(Boolean))]
       .sort((a, b) => {
         const ia = catOrder.indexOf(a);
         const ib = catOrder.indexOf(b);
@@ -1996,10 +2010,21 @@ const isDeveloperSession = () => {
 
     // Expand "stocks" into only the exchanges that are OPEN right now.
     // Each job carries the region so the UI can show which exchange is being scanned.
+    const openStockExchanges = getOpenStockExchanges();
+    // A favorite stock is routed to its own open exchange; an unknown/custom
+    // symbol joins the first open exchange so it is never silently dropped.
+    const favStockByRegion: Record<string, string[]> = {};
+    for (const fs of favByCat.stocks || []) {
+      const ex = openStockExchanges.find((e) => (STOCKS_BY_EXCHANGE[e.key] || []).includes(fs)) || openStockExchanges[0];
+      if (ex) (favStockByRegion[ex.key] || (favStockByRegion[ex.key] = [])).push(fs);
+    }
+    const favsForJob = (cat: string, region?: StockExchangeKey): string[] =>
+      favSelected ? (cat === 'stocks' && region ? (favStockByRegion[region] || []) : (favByCat[cat] || [])) : [];
+
     const openJobs: { cat: string; region?: StockExchangeKey }[] = [];
     for (const cat of cats) {
       if (cat === 'stocks') {
-        for (const ex of getOpenStockExchanges()) {
+        for (const ex of openStockExchanges) {
           openJobs.push({ cat, region: ex.key });
         }
       } else if (isMarketOpen(cat)) {
@@ -2097,7 +2122,11 @@ const isDeveloperSession = () => {
 
       const regional = new Set<string>(region ? (STOCKS_BY_EXCHANGE[region] || []) : []);
 
-      const syms = hasActivePlan
+      const favs = favsForJob(cat, region);
+      const favOnly = favOnlyCats.has(String(cat));
+      const syms = favOnly
+        ? (cat === 'crypto' ? [...new Set(favs)].slice(0, CRYPTO_SCAN_LIMIT) : [...new Set(favs)])
+        : hasActivePlan
         ? (() => {
             const g = SYMBOL_GROUPS[cat]?.flatMap(x => x.symbols) || [];
             const gFiltered = region ? g.filter(x => regional.has(x)) : g;
@@ -2105,13 +2134,14 @@ const isDeveloperSession = () => {
               (ALL_SYMBOLS_DB[cat] || []).includes(x) && !g.includes(x) &&
               (!region || regional.has(x))
             );
-            const list = [...new Set([...gFiltered, ...c])].filter(x => !hidden.includes(x));
+            const list = [...new Set([...gFiltered, ...c, ...favs])].filter(x => !hidden.includes(x) || favs.includes(x));
             // The crypto category is a fixed 100-symbol universe — never larger.
             return cat === 'crypto' ? list.slice(0, CRYPTO_SCAN_LIMIT) : list;
           })()
         : (() => {
             const free = FREE_SYMBOLS[cat] || [];
-            return region ? free.filter(x => regional.has(x)) : free;
+            const base = region ? free.filter(x => regional.has(x)) : free;
+            return [...new Set([...base, ...favs])];
           })();
 
       // Resume exactly at the symbol that was being analyzed when the page was
