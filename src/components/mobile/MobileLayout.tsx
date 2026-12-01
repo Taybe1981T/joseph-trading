@@ -29,7 +29,7 @@ import {
 } from '../../lib/mobileMode';
 import { fetchUserGrants, activateClientPlan, revokeClientPlanGrants, toMillis as grantTimeMillis } from '../../services/paymentRequests';
 import { MobileAnalysis } from './MobileAnalysis';
-import { readMobileAuto, isMobileRadarOn, startMobileRadar, stopMobileRadar, getMobileRadarProgress, subscribeMobileRadar, isMobileRadarPersisted, readMobileRadarResume, mobileSignalsStorageKey, publishMobileShared } from '../../services/mobileAnalysisEngine';
+import { readMobileAuto, isMobileRadarOn, startMobileRadar, stopMobileRadar, getMobileRadarProgress, subscribeMobileRadar, subscribeMobileLiveRadar, isMobileRadarPersisted, readMobileRadarResume, mobileSignalsStorageKey, publishMobileShared } from '../../services/mobileAnalysisEngine';
 import { MobileManualSheet } from './MobileManualSheet';
 import { MobileClientMonitor } from './MobileClientMonitor';
 import TransactionsPage from '../TransactionsPage';
@@ -169,6 +169,10 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
   });
   const [signals, setSignals] = useState<MobileSignal[]>([]);
   const [fullSignals, setFullSignals] = useState<AnalysisResult[]>([]);
+  // Live signals emitted by THIS device's radar pass. The shared-feed poll only
+  // sees signals after a category/scan publishes them, so without this the phone
+  // showed every category at once at the end (unlike the desktop live display).
+  const [liveRadarSignals, setLiveRadarSignals] = useState<AnalysisResult[]>([]);
   const [detail, setDetail] = useState<AnalysisResult | null>(null);
   const [positions, setPositions] = useState<MobilePosition[]>([]);
   const [closedTrades, setClosedTrades] = useState<any[]>([]);
@@ -670,6 +674,38 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
   // client's CURRENT paid analysis instead of the mount-time value.
   const fullSignalsRef = useRef<AnalysisResult[]>([]);
   useEffect(() => { fullSignalsRef.current = fullSignals; }, [fullSignals]);
+
+  // Live radar results from THIS device. The shared feed only receives them at
+  // the end of a category/scan; feeding them straight into the view is what makes
+  // the phone fill a category signal-by-signal like the desktop does.
+  useEffect(() => subscribeMobileLiveRadar((e) => {
+    if (e.type === 'settle') { setLiveRadarSignals(e.signals); return; }
+    setLiveRadarSignals((prev) => {
+      const next = [...prev];
+      for (const r of e.signals) {
+        const k = `${String(r.symbol || '').toUpperCase()}_${String(r.timeframe || '1d').toLowerCase()}`;
+        const at = next.findIndex((x) => `${String(x.symbol || '').toUpperCase()}_${String(x.timeframe || '1d').toLowerCase()}` === k);
+        if (at >= 0) next[at] = r; else next.push(r);
+      }
+      return next.slice(-100);
+    });
+  }), []);
+
+  // Live view = this device's in-flight radar results + the authoritative feed.
+  // Local results win for the same symbol+timeframe. MobileHome re-ranks with
+  // topPerCategory(...,3) on every render — the desktop's live "best 3" rule.
+  const displayedSignals = React.useMemo(() => {
+    const seen = new Set<string>();
+    const out: AnalysisResult[] = [];
+    for (const s of [...liveRadarSignals, ...fullSignals]) {
+      if (!s || !s.symbol) continue;
+      const k = `${String(s.symbol).toUpperCase()}_${String(s.timeframe || '1d').toLowerCase()}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      out.push(s);
+    }
+    return out;
+  }, [liveRadarSignals, fullSignals]);
 
   const loadAll = useCallback(async () => {
     try {
@@ -1348,12 +1384,12 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
     }
   };
 
-  const signalFor = useCallback((sym: string) => fullSignals.find((r) => r.symbol === sym), [fullSignals]);
+  const signalFor = useCallback((sym: string) => displayedSignals.find((r) => r.symbol === sym), [displayedSignals]);
 
   const [freshCount, setFreshCount] = useState(0);
   // Alerts follow the same visibility as the feed: guests/free clients get the
   // developer feed alert (read-only), paid clients get their own-analysis alerts.
-  useMobileSignalAlert(fullSignals, useCallback((n: number) => {
+  useMobileSignalAlert(displayedSignals, useCallback((n: number) => {
     loadAll();
     setFreshCount(n);
     ping(880);
@@ -1511,7 +1547,7 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
           the floating control always lands in empty space and never collides
           with the last icon/button on that page. */}
       <div style={{ flex: 1, overflowY: 'auto', overflowAnchor: 'none', paddingBottom: showFloatingSave ? 68 : 0 }}>
-        {tab === 'home' && <MobileHome fullSignals={fullSignals} lang={lang} onDetail={setDetail} onTrade={(s) => { setSelSym(s); goTab('trade'); }} onRemove={removeSignal} onRemoveAll={clearAllSignalsMobile} autoTradeEnabled={auto} onAutoTradeToggle={setAutoBoth} radarOn={freshCount > 0} radarLabel={freshCount > 0 ? (lang === 'ar' ? `${freshCount} إشارة جديدة` : `${freshCount} new signals`) : null} radarProgress={radarProgress} signalsAllowed={canViewSignals} />}
+        {tab === 'home' && <MobileHome fullSignals={displayedSignals} lang={lang} onDetail={setDetail} onTrade={(s) => { setSelSym(s); goTab('trade'); }} onRemove={removeSignal} onRemoveAll={clearAllSignalsMobile} autoTradeEnabled={auto} onAutoTradeToggle={setAutoBoth} radarOn={freshCount > 0} radarLabel={freshCount > 0 ? (lang === 'ar' ? `${freshCount} إشارة جديدة` : `${freshCount} new signals`) : null} radarProgress={radarProgress} signalsAllowed={canViewSignals} />}
         {tab === 'quotes' && isDev && <MobileQuotes quotes={quotes} onSelect={pickSymbol} />}
         {tab === 'positions' && <MobilePositions positions={positions} closed={closedTrades} onClose={closeTradeById} onSelect={(sym) => { setSelSym(sym); goTab('trade'); }} canTrade={isDev || isPlanClient} onDeleteHistory={deleteHistoryTradeMobile} onClearHistory={clearHistoryMobile} />}
         {tab === 'trade' && <MobileNewTrade quotes={quotes} defaultSymbol={selSym} lang={lang} balance={balance} signalFor={signalFor} onOpen={openTrade} canTrade={isDev || isPlanClient} canOpenManual={isDev || isPlanClient} isDeveloper={isDev} devEmail={user?.email || email || ''} />}

@@ -3,7 +3,7 @@ import { MarketType, TradingStyle, StrategySettings, AutoAnalysisSettings, Analy
 import { DEFAULT_STRATEGY_SETTINGS, SYMBOL_GROUPS, ALL_SYMBOLS_DB, TIMEFRAMES, TRADING_STYLES, CRYPTO_SCAN_LIMIT, mergeStrategySettings } from '../constants';
 import { getOpenStockExchanges, exchangeLabel } from '../lib/marketHours';
 import { applyRetraceAllCategoriesMigration } from '../lib/retraceMigration';
-import { topPerCategory } from '../lib/signalFeed';
+import { topPerCategory, attachCategories } from '../lib/signalFeed';
 import { waitIfRateLimited } from './rateLimitTracker';
 import { publishSharedSignals } from './sharedSignals';
 import { collection, addDoc, serverTimestamp } from 'firebase/firestore';
@@ -235,6 +235,34 @@ export function mergeMobileTopSignals(all: AnalysisResult[], showAll: boolean): 
   return 0;
 }
 
+/**
+ * Live per-signal display during a radar pass.
+ *
+ * Desktop parity: the desktop calls `updateTopSignals([r], false)` the instant a
+ * symbol qualifies, and its rendered set is re-ranked with "top 3 per category,
+ * strong first then confidence" on every state change. A stronger signal
+ * replaces the weakest one until the category finishes. The phone previously
+ * only refreshed from the shared feed after the WHOLE scan ended, so every
+ * category appeared at once. This emitter feeds the phone's live view with the
+ * same incremental updates; the final `settle` event installs the exact top-3
+ * set that is published to the shared feed so the next poll swaps identical
+ * data (no flash/clear).
+ */
+type MobileLiveRadarEvent =
+  | { type: 'append'; signals: AnalysisResult[] }
+  | { type: 'settle'; signals: AnalysisResult[] };
+
+const mLiveRadarSubs = new Set<(e: MobileLiveRadarEvent) => void>();
+
+export function subscribeMobileLiveRadar(cb: (e: MobileLiveRadarEvent) => void): () => void {
+  mLiveRadarSubs.add(cb);
+  return () => { mLiveRadarSubs.delete(cb); };
+}
+
+function emitMobileLiveRadar(e: MobileLiveRadarEvent) {
+  for (const cb of mLiveRadarSubs) { try { cb(e); } catch {} }
+}
+
 export async function runMobileManual(
   symbols: string[], uid: string, onProgress?: (p: MobileProgress) => void,
   opts?: { timeframe?: string; tradingStyle?: TradingStyle; signal?: AbortSignal },
@@ -399,6 +427,16 @@ export async function runMobileRadar(uid: string, email: string, onProg?: (p: Mo
         for (const r of b.results) { r.userId = uid || 'anonymous'; scanned.push(r); }
         failed += b.errors.length;
         await persistMobileResults(b.results, uid || 'anonymous');
+        // Desktop parity: publish this symbol to the LIVE display the moment it
+        // qualifies (desktop's updateTopSignals([r], false)). MobileHome applies
+        // top-3-per-category by confidence on every render, so a stronger result
+        // replaces the weakest one until the category's symbols are all done.
+        const qualifying = attachCategories(b.results.filter((r) => {
+          const sig = String(r.signal || '');
+          return !!sig && sig !== 'neutral' && sig !== 'no_entry' && !r.isSideways;
+        }));
+        if (qualifying.length) emitMobileLiveRadar({ type: 'append', signals: qualifying });
+        mergeMobileTopSignals(b.results, !!auto.showAllSignals);
       } else { failed++; }
     } catch { failed++; await new Promise((r) => setTimeout(r, 3000)); }
     // Desktop parity: pace the scan so the shared key pool is never hammered.
@@ -426,6 +464,10 @@ export async function runMobileRadar(uid: string, email: string, onProg?: (p: Mo
     return sig !== 'neutral' && sig !== 'no_entry' && !s.isSideways;
   }).sort((a, b) => (b.confidence || 0) - (a.confidence || 0)), 3);
   await publishMobileShared(top, email || '');
+  // Settle the phone's live view on the SAME top-3 set that was just published,
+  // so the shared-feed poll replaces it with identical data instead of clearing
+  // the cards for a few seconds.
+  emitMobileLiveRadar({ type: 'settle', signals: top });
   try {
     const cur = readMobileAuto();
     localStorage.setItem('auto_settings', JSON.stringify({ ...cur, lastFinishedAt: Date.now() }));
