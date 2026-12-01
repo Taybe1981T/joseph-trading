@@ -15,7 +15,7 @@ import {
   registerCustomSymbol, readCustomTvMap, readCustomSymbols, writeCustomSymbols,
   readHiddenSymbols, writeHiddenSymbols, clearHiddenSymbols, detectSymbolCategory,
 } from '../lib/customSymbols';
-import { initAudio, playStart, playCompletion, playCategoryChange } from '../lib/audioEngine';
+import { initAudio, playStart, playCompletion, playCategoryChange, playFail, playSuccess } from '../lib/audioEngine';
 
 export interface MobileProgress {
   current: string; total: number; index: number; failed: number; exchange?: string; category?: string;
@@ -291,6 +291,8 @@ export async function runMobileRadar(uid: string, email: string, onProg?: (p: Mo
   const auto = readMobileAuto();
   const strategy = readMobileStrategy();
   const lang = readMobileLang();
+  try { initAudio(); } catch {}
+  try { playStart(Math.max(0, Math.min(1, Number((auto as any).volume ?? 0.5)))); } catch {}
   // Unified symbol source: same groups as Manual Analysis (SYMBOL_GROUPS flatMap + custom symbols, minus hidden)
   const groups = getMobileSymbolGroups();
   const rawCat = auto.category || 'all';
@@ -356,9 +358,17 @@ export async function runMobileRadar(uid: string, email: string, onProg?: (p: Mo
   const scanned: AnalysisResult[] = [];
   let failed = 0;
   let finished = true;
+  let prevCat: string | null = null;
   for (let i = startIdx; i < plan.length; i++) {
     if (!mRadarOn) { finished = false; break; }
     const { cat, sym, exKey } = plan[i];
+    if (cat !== prevCat) {
+      if (prevCat !== null) {
+        try { initAudio(); } catch {}
+        try { playCategoryChange(Math.max(0, Math.min(1, Number((auto as any).volume ?? 0.5)))); } catch {}
+      }
+      prevCat = cat;
+    }
     // Paid-client analysis quota (desktop parity): 5 analyses per symbol per
     // UTC day, shared with manual analysis.
     if (email && !isDeveloperEmail(email)) {
@@ -396,9 +406,19 @@ export async function runMobileRadar(uid: string, email: string, onProg?: (p: Mo
   }
   // A completed scan has no resume point; an interrupted one keeps it.
   if (finished) writeMobileRadarResume(null);
-  try { initAudio(); } catch {}
-  try { playCompletion(Math.max(0, Math.min(1, Number((auto as any).volume ?? 0.5)))); } catch {}
   const fresh = mergeMobileTopSignals(scanned, !!auto.showAllSignals);
+  const hasStrong = scanned.some((s) => s.signal === 'strong_buy' || s.signal === 'strong_sell');
+  const hasRegular = scanned.some((s) => s.signal === 'buy' || s.signal === 'sell');
+  try { initAudio(); } catch {}
+  try {
+    const vol = Math.max(0, Math.min(1, Number((auto as any).volume ?? 0.5)));
+    if (hasStrong || hasRegular) {
+      playSuccess(vol);
+      setTimeout(() => { try { playCompletion(vol); } catch {} }, 1200);
+    } else {
+      playCompletion(vol);
+    }
+  } catch {}
   // Desktop parity: give every category its own slots instead of letting crypto
   // push forex/metals out of a global top-10 list.
   const top = topPerCategory(scanned.filter((s) => {

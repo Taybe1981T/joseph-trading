@@ -1353,7 +1353,7 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
   const [freshCount, setFreshCount] = useState(0);
   // Alerts follow the same visibility as the feed: guests/free clients get the
   // developer feed alert (read-only), paid clients get their own-analysis alerts.
-  useMobileSignalAlert(useCallback((n: number) => {
+  useMobileSignalAlert(fullSignals, useCallback((n: number) => {
     loadAll();
     setFreshCount(n);
     ping(880);

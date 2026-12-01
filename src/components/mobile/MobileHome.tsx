@@ -1,9 +1,10 @@
-import React, { useState } from 'react';
-import { Zap, Lock } from 'lucide-react';
+import React, { useState, useEffect } from 'react';
+import { Zap, Lock, AlertTriangle } from 'lucide-react';
 import { AnalysisResult } from '../../types';
 import { Language } from '../../lib/i18n';
 import { useMobileMode, mobileT } from '../../lib/mobileMode';
 import { dedupeSignals, getSymbolCategory, topPerCategory } from '../../lib/signalFeed';
+import { getStatus, subscribe as subscribeRateLimit } from '../../services/rateLimitTracker';
 import { MobileSignalCard } from './MobileSignalCard';
 
 interface MobileHomeProps {
@@ -33,6 +34,13 @@ export function MobileHome({
 }: MobileHomeProps) {
   const { isDev, isClient, hasPlan } = useMobileMode();
   const isAr = lang === 'ar';
+  const [rateLimit, setRateLimit] = useState(() => getStatus());
+  useEffect(() => {
+    const apply = () => setRateLimit(getStatus());
+    const unsub = subscribeRateLimit(apply);
+    const iv = setInterval(apply, 1000);
+    return () => { unsub(); clearInterval(iv); };
+  }, []);
   const [favorites, setFavorites] = useState<string[]>(() => {
     try { return JSON.parse(localStorage.getItem('mobile_favorites') || '[]'); } catch { return []; }
   });
@@ -154,6 +162,17 @@ export function MobileHome({
       {radarOn && radarLabel && (
         <div style={{ background: 'rgba(16,185,129,0.12)', border: '1px solid rgba(16,185,129,0.3)', borderRadius: 10, padding: '9px 14px', fontSize: 12, fontWeight: 700, color: '#00ff88', display: 'flex', alignItems: 'center', gap: 8 }}>
           <Zap size={15} style={{ color: '#FACC15', fill: '#FACC15' }} /> {radarLabel}
+        </div>
+      )}
+
+      {rateLimit.active && (
+        <div style={{ background: 'rgba(245,158,11,0.14)', border: '1px solid rgba(245,158,11,0.4)', borderRadius: 10, padding: '9px 14px', marginTop: 10, fontSize: 12, fontWeight: 800, color: '#F59E0B', display: 'flex', alignItems: 'center', gap: 8 }}>
+          <AlertTriangle size={15} style={{ color: '#F59E0B', flexShrink: 0 }} />
+          <span>
+            {isAr
+              ? `تم الوصول لحد الطلبات — متابعة التحليل بعد ${rateLimit.remainingSec} ثانية`
+              : `Rate limit reached — analysis continues in ${rateLimit.remainingSec}s`}
+          </span>
         </div>
       )}
 

@@ -2,6 +2,7 @@ import React, { useState, useMemo, useEffect } from 'react';
 import { Play, Search, Loader2, CheckCircle2, XCircle, Plus, Trash2, Zap, Clock } from 'lucide-react';
 import { AnalysisResult, MarketType, TradingStyle } from '../../types';
 import { MobileProgress, runMobileManual, readMobileAuto, getMobileSymbolGroups, getMobileAllSymbols, addMobileCustomSymbol, unhideMobileSymbol, detectMobileType } from '../../services/mobileAnalysisEngine';
+import { initAudio, playCompletion, playFail, playSuccess } from '../../lib/audioEngine';
 import { TIMEFRAMES, TRADING_STYLES, FREE_SYMBOLS, CRYPTO_SCAN_LIMIT } from '../../constants';
 import { Language } from '../../lib/i18n';
 import { mobileT, isMobilePlanClient, useMobileMode } from '../../lib/mobileMode';
@@ -197,6 +198,20 @@ export function MobileManualSheet({ lang, onClose, onDone }: Props) {
       setResults(r.results); setFailed(r.failed);
       if (r.aborted || signal.aborted) setCancelled(true);
       if (r.results.length > 0) onDone(r.results);
+      const vol = Math.max(0, Math.min(1, Number(readMobileAuto()?.volume ?? 0.5)));
+      try { initAudio(); } catch {}
+      if (r.failed.length > 0 && r.results.length === 0) {
+        try { playFail(vol); } catch {}
+      } else {
+        const strong = r.results.some((s) => s.signal === 'strong_buy' || s.signal === 'strong_sell');
+        const regular = r.results.some((s) => s.signal === 'buy' || s.signal === 'sell');
+        if (strong || regular) {
+          try { playSuccess(vol); } catch {}
+          setTimeout(() => { try { playCompletion(vol); } catch {} }, 1200);
+        } else {
+          try { playCompletion(vol); } catch {}
+        }
+      }
     } finally {
       endManualAnalysis();
       setBusy(false); setProg(null);
