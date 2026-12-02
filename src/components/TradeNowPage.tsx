@@ -618,13 +618,11 @@ export default function TradeNowPage({ lang, user, signals = [], canTrade = true
       // re-widens it. We compute the unrealised P&L in USD, map it to a trailing
       // offset, convert that offset to a price for this asset class, then move the
       // stop only if the new level is strictly better than the current one.
-      if (typeof t.qty === 'number' && t.qty > 0 && typeof t.entryPrice === 'number') {
+      // The Trailing Stop master switch in settings is authoritative: when the
+      // owner turns it OFF the stop must stay where it is, even if the
+      // developer "Fixed Trading Values" system is active.
+      if (typeof t.qty === 'number' && t.qty > 0 && typeof t.entryPrice === 'number' && loadTrailingSettings().enabled) {
         const pnlUSD = calcPnl(t, price);
-        const ts = loadTrailingSettings();
-        const fixed = getTradingValuesOverride(t.category || detectCategory(t.symbol), t.symbol);
-        if (!ts.enabled && !fixed) {
-          // Trailing disabled by the owner → keep the original stop, skip trailing.
-        } else {
         const trail = calcTrailingStop({
           qty: t.qty, openPnlUSD: pnlUSD, balance,
         });
@@ -656,7 +654,6 @@ export default function TradeNowPage({ lang, user, signals = [], canTrade = true
             }
           }
         } // end if(trail.active)
-        } // end else (trailing enabled)
       }
 
       const hitTp = t.tp != null && ((t.side === 'buy' && price >= t.tp) || (t.side === 'sell' && price <= t.tp));
@@ -1921,7 +1918,7 @@ export default function TradeNowPage({ lang, user, signals = [], canTrade = true
                     // trade's stop into profit (breakeven lock or beyond). The chart
                     // recolours the SL line gold + "TS" when true.
                     let trailingActive = false;
-                    if (activeTrade && typeof activeTrade.qty === 'number' && activeTrade.qty > 0 && typeof activeTrade.entryPrice === 'number' && typeof activeTrade.sl === 'number') {
+                    if (activeTrade && loadTrailingSettings().enabled && typeof activeTrade.qty === 'number' && activeTrade.qty > 0 && typeof activeTrade.entryPrice === 'number' && typeof activeTrade.sl === 'number') {
                       const live = (typeof livePrice === 'number' ? livePrice : activeTrade.entryPrice) as number;
                       const pnl = calcPnl(activeTrade, live);
                       const trail = calcTrailingStop({

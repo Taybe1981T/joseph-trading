@@ -24,6 +24,25 @@
  * older callers, but are IGNORED — balance is the only input that scales.
  */
 
+/**
+ * Trailing Stop master switch (Settings → Trailing Stop).
+ *
+ * Read fresh from `strategy_settings` on every tick so toggling it applies to
+ * live positions with no reload. This switch is AUTHORITATIVE: the developer
+ * "Fixed Trading Values" system may fix qty/SL/TP, but it must never keep
+ * trailing alive after the owner switched it OFF. A missing/legacy value means
+ * enabled, matching the historical default.
+ */
+export function isTrailingStopEnabled(): boolean {
+  try {
+    const raw = JSON.parse(localStorage.getItem('strategy_settings') || '{}');
+    if (!raw || typeof raw !== 'object') return true;
+    return (raw as any).trailingEnabled !== false;
+  } catch {
+    return true;
+  }
+}
+
 export interface TrailingParams {
   qty: number;                    // kept for compatibility, no longer scales
   openPnlUSD: number;             // current unrealised profit in USD

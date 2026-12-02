@@ -310,11 +310,10 @@ async function mobileManagePositions(): Promise<void> {
       } catch {}
       continue;
     }
-    // 2) Trailing stop — same rule as desktop (base unit per category).
-    // Developer "Trading Values" system ON → fixed activation/step, no lot
-    // scaling, and per-position overrides are ignored (system takes priority).
-    const tfFixed = getTradingValuesOverride(t.category || detectMobileTradeCategory(t.symbol), t.symbol);
-    if (!cfg.enabled && !tfFixed) continue;
+    // 2) Trailing stop — the Settings → Trailing Stop master switch is
+    // authoritative. Developer fixed values may fix qty/SL/TP, but they must
+    // never re-enable trailing after the owner switched it OFF.
+    if (!cfg.enabled) continue;
     try {
       const { calcTrailingStop } = await import('../lib/trailingStop');
       const { usdToPrice } = await import('../lib/positionMath');

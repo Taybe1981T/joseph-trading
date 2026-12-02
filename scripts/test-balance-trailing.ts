@@ -1,4 +1,4 @@
-import { calcTrailingStop } from '../src/lib/trailingStop';
+import { calcTrailingStop, isTrailingStopEnabled } from '../src/lib/trailingStop';
 
 let ok = true;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -48,6 +48,27 @@ check('ratchet never decreases', [at45.offsetUSD, at90.offsetUSD, at135.offsetUS
 // 5) The same rule applies to every category — only the balance is an input.
 check('category-neutral', calcTrailingStop({ qty: 0.01, openPnlUSD: 50, balance: 10000 }).offsetUSD,
   calcTrailingStop({ qty: 99, openPnlUSD: 50, balance: 10000 }).offsetUSD);
+
+// 6) Master switch: Settings → Trailing Stop OFF must win over the developer's
+// Fixed Trading Values system (the old code force-enabled trailing whenever
+// those fixed values were active, so the toggle appeared broken).
+const store: Record<string, string> = {};
+Object.defineProperty(globalThis, 'localStorage', {
+  configurable: true,
+  value: {
+    getItem: (k: string) => (k in store ? store[k] : null),
+    setItem: (k: string, v: string) => { store[k] = String(v); },
+    removeItem: (k: string) => { delete store[k]; },
+  },
+});
+delete store['strategy_settings'];
+check('missing setting defaults to enabled', isTrailingStopEnabled(), true);
+store['strategy_settings'] = JSON.stringify({ trailingEnabled: true });
+check('explicit ON enables trailing', isTrailingStopEnabled(), true);
+store['strategy_settings'] = JSON.stringify({ trailingEnabled: false });
+check('explicit OFF disables trailing', isTrailingStopEnabled(), false);
+store['strategy_settings'] = 'not-json';
+check('corrupt setting falls back to enabled', isTrailingStopEnabled(), true);
 
 console.log(ok ? '\nPASS: balance-based trailing never parks the stop at entry' : '\nFAIL');
 if (!ok) process.exitCode = 1;

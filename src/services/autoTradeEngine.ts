@@ -19,7 +19,6 @@ import {
 } from './paperTradingService';
 import { calcTrailingStop } from '../lib/trailingStop';
 import {
-  getTradingValuesOverride,
   tradeQtyFor,
   resolveRiskLevels,
 } from './tradingValues';
@@ -234,10 +233,10 @@ export class AutoTradeEngine {
         // ── DYNAMIC TRAILING STOP (same logic as the manual engine) ──
         if (typeof t.qty === 'number' && t.qty > 0 && typeof t.entryPrice === 'number') {
           const ts = loadTrailingSettings();
-          // Developer "Trading Values" system ON → its fixed activation/step
-          // win over the global strategy values AND the lot-step scaling.
-          const fixed = getTradingValuesOverride(t.category || detectCategory(t.symbol), t.symbol);
-          if (fixed || ts.enabled) {
+          // The Trailing Stop master switch is authoritative. The developer
+          // "Fixed Trading Values" system may fix qty/SL/TP, but it must never
+          // re-enable trailing after the owner switched it OFF.
+          if (ts.enabled) {
             const pnlUSD = calcPnl(t, price);
             // Balance is the only scaling input now (no lot/base-unit scaling).
             const trail = calcTrailingStop({
