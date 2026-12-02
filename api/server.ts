@@ -79,7 +79,86 @@ app.use((req, _res, next) => {
 
 // API Route: Health check
 app.get("/api/health", (_req, res) => {
-  res.json({ status: "ok", version: "4.0-Institutional" });
+  res.setHeader("Cache-Control", "no-store, max-age=0");
+  res.json({ status: "ok", version: "4.0-Institutional", ts: Date.now() });
+});
+
+// ── Developer deployment control ────────────────────────────────────────────
+// Status reports which deploy hooks exist, so the settings panel can disable a
+// button instead of failing after the tap. It never reveals the hook URLs.
+app.get("/api/deployment/status", async (req, res) => {
+  const dev = await requireDeveloper(req, res);
+  if (!dev) return;
+  res.setHeader("Cache-Control", "no-store, max-age=0");
+  let renderUrl = String(process.env.RENDER_APP_URL || "").trim();
+  try {
+    const doc = await fsGet("shared_settings", "deployment_mode");
+    if (doc && typeof (doc as any).renderUrl === "string" && (doc as any).renderUrl.trim()) {
+      renderUrl = String((doc as any).renderUrl).trim();
+    }
+  } catch {}
+  res.json({
+    ok: true,
+    vercelHook: !!process.env.VERCEL_DEPLOY_HOOK_URL,
+    renderHook: !!process.env.RENDER_DEPLOY_HOOK_URL,
+    renderUrl: renderUrl.replace(/\/+$/, ""),
+  });
+});
+
+// Developer: trigger a fresh deployment on the chosen provider.
+app.post("/api/deployment/deploy", async (req, res) => {
+  const dev = await requireDeveloper(req, res);
+  if (!dev) return;
+  const provider = String(req.body?.provider || "").toLowerCase();
+  const hook = provider === "render"
+    ? process.env.RENDER_DEPLOY_HOOK_URL
+    : provider === "vercel"
+      ? process.env.VERCEL_DEPLOY_HOOK_URL
+      : "";
+  if (provider !== "render" && provider !== "vercel") {
+    return res.status(400).json({ ok: false, error: "unknown_provider" });
+  }
+  if (!hook) {
+    return res.status(400).json({
+      ok: false,
+      error: "hook_not_configured",
+      hint: provider === "render" ? "Set RENDER_DEPLOY_HOOK_URL" : "Set VERCEL_DEPLOY_HOOK_URL",
+    });
+  }
+  try {
+    const resp = await fetch(hook, { method: "POST" });
+    return res.status(resp.ok ? 200 : 502).json({ ok: resp.ok, provider, status: resp.status });
+  } catch (e: any) {
+    return res.status(502).json({ ok: false, provider, error: e?.message || "deploy_failed" });
+  }
+});
+
+// Developer: wake a sleeping Render Free instance. Render returns 502/503 while
+// booting, so a short non-200 answer still means the request reached the host.
+app.post("/api/deployment/render-wake", async (req, res) => {
+  const dev = await requireDeveloper(req, res);
+  if (!dev) return;
+  let target = String(req.body?.url || process.env.RENDER_APP_URL || "").trim();
+  if (!target) {
+    try {
+      const doc = await fsGet("shared_settings", "deployment_mode");
+      target = String((doc as any)?.renderUrl || "").trim();
+    } catch {}
+  }
+  if (!/^https?:\/\//i.test(target)) {
+    return res.status(400).json({ ok: false, error: "render_url_missing" });
+  }
+  const url = `${target.replace(/\/+$/, "")}/api/health?keepalive=${Date.now()}`;
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), 15_000);
+  try {
+    const resp = await fetch(url, { method: "GET", signal: controller.signal, cache: "no-store" });
+    return res.json({ ok: true, reached: true, status: resp.status });
+  } catch (e: any) {
+    return res.status(502).json({ ok: false, error: e?.name === "AbortError" ? "timeout" : (e?.message || "wake_failed") });
+  } finally {
+    clearTimeout(timer);
+  }
 });
 
 // API Route: Dynamic /ads.txt for The Moneytizer (served via vercel rewrite from /ads.txt)
@@ -1524,6 +1603,17 @@ app.post("/api/ai-analysis", async (req, res) => {
     if (!caller) return res.status(401).json({ error: 'sign_in_required' });
 
     if (!isDeveloperAddress(caller.email) || !caller.emailVerified) {
+      // Deployment control (server side): while Local mode / closed site is
+      // active, a client must not run analysis even with a valid plan. The
+      // developer account always passes.
+      let mode = 'vercel';
+      try {
+        const doc = await fsGet('shared_settings', 'deployment_mode');
+        mode = String((doc as any)?.mode || 'vercel').toLowerCase();
+      } catch {}
+      if (mode === 'local' || mode === 'off') {
+        return res.status(423).json({ error: 'deployment_blocked', mode });
+      }
       const plan = await runningPlanFor(caller.email);
       if (!plan) return res.status(403).json({ error: 'no_plan' });
     }

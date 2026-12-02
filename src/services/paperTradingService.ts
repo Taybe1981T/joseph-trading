@@ -6,6 +6,7 @@ import { isExchangeOpen } from '../lib/marketHours';
 import { isForexMarketClosedUTC } from '../lib/forexClock';
 import { STOCK_CONTRACT_SIZE, currencyToUsdFactor, detectInstrumentType, forexPnlUSD } from '../lib/positionMath';
 import { cryptoBaseQty } from '../lib/cryptoTiers';
+import { assertDeploymentAllowed } from './deploymentMode';
 
 export interface PaperTrade {
   id: string;
@@ -510,6 +511,7 @@ class LocalStore implements TradeStore {
   async saveLeverage(leverage: number) { const d = this.read(); d.leverage = leverage; this.write(d); }
   async listTrades() { return this.read().trades; }
   async addTrade(t: Omit<PaperTrade, 'id'>) {
+    assertDeploymentAllowed('trading');
     const d = this.read();
     const id = `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
     d.trades.unshift({ ...t, id });
@@ -560,6 +562,7 @@ class FirestoreStore implements TradeStore {
     return snap.docs.map((d) => ({ id: d.id, ...(d.data() as any) })) as PaperTrade[];
   }
   async addTrade(t: Omit<PaperTrade, 'id'>) {
+    assertDeploymentAllowed('trading');
     const ref = await addDoc(collection(db, 'paper_trades'), { ...t, uid: this.uid });
     return ref.id;
   }

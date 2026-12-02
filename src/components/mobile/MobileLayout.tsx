@@ -64,6 +64,9 @@ import { publishSharedSignals, applySignalTombstones, readSharedSignalFeed } fro
 import { startDevSettingsSync, startClientEntrySettingsMirror, DEV_SETTINGS_EVENT } from '../../services/devSettingsSync';
 import { rememberBuyerEmail, setCurrentUserEmail } from '../../lib/clientScope';
 import { stackedPlanExpiry } from '../../lib/planPeriod';
+import { deploymentFeatureAllowed, deploymentBlockedMessage } from '../../services/deploymentMode';
+import { useDeploymentMode } from '../../hooks/useDeploymentMode';
+import DeploymentGate from '../DeploymentGate';
 
 interface MobileSignal {
   symbol: string;
@@ -529,7 +532,13 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
   // and the one-tap auto-analysis switch in the header.
   const planActive = !!mobileSub && mobileSubscriptionActive(mobileSub);
   const isPlanClient = !isDev && planActive && planPaid;
-  const canUseAnalysis = isDev || isPlanClient;
+  // Deployment control (public Firestore doc): re-renders the phone the moment
+  // the developer changes Vercel / Local / Render / off. The developer bypasses.
+  const deployment = useDeploymentMode();
+  const deploymentSiteOpen = deploymentFeatureAllowed('browse');
+  const deploymentCanAnalyze = deploymentFeatureAllowed('analysis');
+  const deploymentCanTrade = deploymentFeatureAllowed('trading');
+  const canUseAnalysis = (isDev || isPlanClient) && deploymentCanAnalyze;
   // While a client is actually USING their plan, inherit the developer's entry
   // settings live. Read-only: the client never writes the shared developer doc.
   useEffect(() => {
@@ -573,13 +582,20 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
   // that was stopped or never started.
   useEffect(() => {
     if (!isDev && !isPlanClient) return;
+    if (!deploymentCanAnalyze) return;
     if (isMobileRadarOn()) return;
     if (!isMobileRadarPersisted()) return;
     const info = detectMobileMode();
     const uid = user?.uid || info.uid || 'anonymous';
     const emailVal = user?.email || email || info.email || '';
     void startMobileRadar(uid, emailVal, undefined, undefined, { resume: true });
-  }, [user, email, isDev, isPlanClient]);
+  }, [user, email, isDev, isPlanClient, deploymentCanAnalyze]);
+
+  // A running phone radar must stop the instant Local mode / site-off begins.
+  useEffect(() => {
+    if (deploymentCanAnalyze) return;
+    if (isMobileRadarOn()) stopMobileRadar();
+  }, [deploymentCanAnalyze]);
 
   // Login / logout helpers
   const doLogin = async (emailHint?: string) => {
@@ -666,8 +682,9 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
   // single source that broadcasts to clients, so running a second engine here
   // would open duplicate positions. Free/guest accounts never auto-trade.
   useEffect(() => {
-    syncMobileAutoEngine(isPlanClient ? fullSignals : []);
-  }, [fullSignals, isPlanClient]);
+    // Deployment control: Local mode / closed site must stop client auto-trading.
+    syncMobileAutoEngine(isPlanClient && deploymentCanTrade ? fullSignals : []);
+  }, [fullSignals, isPlanClient, deploymentCanTrade]);
 
   // The latest signals are read through a ref instead. Declared BEFORE loadAll
   // so the trade-mode migration can compare legacy auto trades against the
@@ -873,7 +890,7 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
     try { startMobilePositionManager(); } catch {}
     const iv = setInterval(loadAll, 3000);
     const h = () => { loadAll(); };
-    const rs = () => { syncMobileAutoEngine(fullSignalsRef.current); };
+    const rs = () => { syncMobileAutoEngine(deploymentCanTrade && isPlanClient ? fullSignalsRef.current : []); };
     window.addEventListener('mobile-trades-changed', h);
     window.addEventListener('mobile-autotrade-resync', rs);
     return () => {
@@ -886,7 +903,7 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
       window.removeEventListener('mobile-trades-changed', h);
       window.removeEventListener('mobile-autotrade-resync', rs);
     };
-  }, [loadAll]);
+  }, [loadAll, deploymentCanTrade, isPlanClient]);
   // CLIENT: Poll radar status from developer (same as desktop) - only in FREE
   // mode. A paid-plan client runs their own radar, so mirroring the developer's
   // status here would immediately undo the client's own on/off switch.
@@ -1069,6 +1086,11 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
 
   const openTrade = (sym: string, type: 'buy' | 'sell', vol: number) => {
     if (!user || (!isDev && !isPlanClient)) return;
+    if (!deploymentCanTrade) {
+      setAlert(deploymentBlockedMessage('trading', lang));
+      setTimeout(() => setAlert(null), 4500);
+      return;
+    }
     const cat = String(detectMobileTradeCategory(sym));
     if (!isMarketOpen(cat, sym)) {
       marketClosedAlert('open');
@@ -1087,6 +1109,11 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
   // developer fixed trading values are enforced here too.
   const executeDialogTrade = async (sym: string, type: 'buy' | 'sell', vol: number) => {
     if (!user || (!isDev && !isPlanClient)) return;
+    if (!deploymentCanTrade) {
+      setAlert(deploymentBlockedMessage('trading', lang));
+      setTimeout(() => setAlert(null), 4500);
+      return;
+    }
     const cat = String(detectMobileTradeCategory(sym));
     if (!isMarketOpen(cat, sym)) {
       marketClosedAlert('open');
@@ -1549,8 +1576,8 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
       <div style={{ flex: 1, overflowY: 'auto', overflowAnchor: 'none', paddingBottom: showFloatingSave ? 68 : 0 }}>
         {tab === 'home' && <MobileHome fullSignals={displayedSignals} lang={lang} onDetail={setDetail} onTrade={(s) => { setSelSym(s); goTab('trade'); }} onRemove={removeSignal} onRemoveAll={clearAllSignalsMobile} autoTradeEnabled={auto} onAutoTradeToggle={setAutoBoth} radarOn={freshCount > 0} radarLabel={freshCount > 0 ? (lang === 'ar' ? `${freshCount} إشارة جديدة` : `${freshCount} new signals`) : null} radarProgress={radarProgress} signalsAllowed={canViewSignals} />}
         {tab === 'quotes' && isDev && <MobileQuotes quotes={quotes} onSelect={pickSymbol} />}
-        {tab === 'positions' && <MobilePositions positions={positions} closed={closedTrades} onClose={closeTradeById} onSelect={(sym) => { setSelSym(sym); goTab('trade'); }} canTrade={isDev || isPlanClient} onDeleteHistory={deleteHistoryTradeMobile} onClearHistory={clearHistoryMobile} />}
-        {tab === 'trade' && <MobileNewTrade quotes={quotes} defaultSymbol={selSym} lang={lang} balance={balance} signalFor={signalFor} onOpen={openTrade} canTrade={isDev || isPlanClient} canOpenManual={isDev || isPlanClient} isDeveloper={isDev} devEmail={user?.email || email || ''} />}
+        {tab === 'positions' && <MobilePositions positions={positions} closed={closedTrades} onClose={closeTradeById} onSelect={(sym) => { setSelSym(sym); goTab('trade'); }} canTrade={(isDev || isPlanClient) && deploymentCanTrade} onDeleteHistory={deleteHistoryTradeMobile} onClearHistory={clearHistoryMobile} />}
+        {tab === 'trade' && <MobileNewTrade quotes={quotes} defaultSymbol={selSym} lang={lang} balance={balance} signalFor={signalFor} onOpen={openTrade} canTrade={(isDev || isPlanClient) && deploymentCanTrade} canOpenManual={(isDev || isPlanClient) && deploymentCanTrade} isDeveloper={isDev} devEmail={user?.email || email || ''} />}
         {/* Desktop parity: a paid-plan client in paid mode gets Auto + Manual too. */}
         {tab === 'analysis' && canUseAnalysis && <MobileAnalysis lang={lang} settingsOpen={radarSettingsOpen} onSettingsOpenChange={setRadarSettingsOpen} saveTick={saveTick} />}
         {tab === 'manual' && canUseAnalysis && <MobileManualSheet lang={lang} onClose={goHome} onDone={runManual} />}
@@ -1707,6 +1734,14 @@ export function MobileLayout({ children }: { children?: React.ReactNode }) {
           <Save size={18} /> {lang === 'ar' ? 'حفظ المتغيرات' : 'Save'}
         </button>
       )}
+      {/* Deployment control: closed site blocks clients; the developer bypasses
+          and the gate disappears as soon as their account is detected. */}
+      <DeploymentGate
+        open={!deploymentSiteOpen && !showLoginModal}
+        lang={lang as Language}
+        zIndex={2147483645}
+        onDeveloperLogin={() => setShowLoginModal(true)}
+      />
       {alert && <div className="mt5-signal-alert">{alert}</div>}
     </div>
   );

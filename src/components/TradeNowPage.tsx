@@ -10,6 +10,7 @@ import {
   PaperTrade, getTradeStore, getLivePrice, subscribePrices,
   calcPnl, getDefaultQty, START_BALANCE, MIN_BALANCE, DEFAULT_LEVERAGE, LEVERAGE_OPTIONS, isMarketOpen, calcRiskUSD, balanceThousands,
 } from '../services/paperTradingService';
+import { isDeploymentBlockedError, deploymentBlockedMessage } from '../services/deploymentMode';
 import { searchSymbols, catEmoji, SuggestedSymbol } from '../services/symbolSuggestions';
 import { playOpenSound, playCloseSound, playDragTick } from '../lib/tradeSounds';
 import { pricesToUsd, usdToPrice, slAmountUSD, notionalInUSD } from '../lib/positionMath';
@@ -1050,6 +1051,14 @@ export default function TradeNowPage({ lang, user, signals = [], canTrade = true
     try {
       id = await store.addTrade(tradeData);
     } catch (e) {
+      // Deployment control: a blocked trade must NEVER fall back to a local
+      // write — the client would still "open" it while trading is paused.
+      if (isDeploymentBlockedError(e)) {
+        setToast(deploymentBlockedMessage('trading', lang));
+        setTimeout(() => setToast(null), 4500);
+        setBusy(false);
+        return;
+      }
       // Fallback: save locally if Firestore fails
       id = `local_${Date.now()}_${Math.random().toString(36).slice(2, 7)}`;
       try {

@@ -7,6 +7,7 @@ import { User } from 'firebase/auth';
 import { Language } from '../lib/i18n';
 import { isDeveloperEmail, DEVELOPER_EMAILS } from '../lib/clientIds';
 import TradingValuesPanel from './TradingValuesPanel';
+import DeploymentPanel from './DeploymentPanel';
 import { RETRACE_TIMEFRAMES } from '../services/retraceFilter';
 import { TRAILING_CATEGORY_ROWS, DEFAULT_TRAILING_ACTIVATION_USD, DEFAULT_TRAILING_STEP_USD } from '../lib/trailingStop';
 
@@ -73,7 +74,7 @@ export default function SettingsModal({ isOpen, onClose, settings, onSettingsCha
   type SettingsSystem =
     | 'plan' | 'thresholds' | 'trailing' | 'primary' | 'retrace' | 'support'
     | 'toggles' | 'volumeGuard' | 'trendZones' | 'tradingValues'
-    | 'security' | 'factoryReset';
+    | 'deployment' | 'security' | 'factoryReset';
   const [activeSystem, setActiveSystem] = useState<SettingsSystem | null>(null);
 
   const developer = !!user && isDeveloperEmail(user.email);
@@ -88,6 +89,7 @@ export default function SettingsModal({ isOpen, onClose, settings, onSettingsCha
     { id: 'volumeGuard', ar: 'حارس الحجم (Volume Guard)', en: 'Volume Guard', color: '#84cc16' },
     { id: 'trendZones', ar: 'مناطق عمر الاتجاه والارتداد (مطور)', en: 'Trend Age & Pullback Zones (Dev)', devOnly: true, color: '#f97316' },
     { id: 'tradingValues', ar: 'نظام القيم الثابتة للتداول (مطور)', en: 'Fixed Trading Values (Dev)', devOnly: true, color: '#14b8a6' },
+    { id: 'deployment', ar: 'وضع النشر والاستضافة (مطور)', en: 'Deployment Mode (Dev)', devOnly: true, color: '#0ea5e9' },
     { id: 'security', ar: 'حماية المطور والتحقق الثنائي (مطور)', en: 'Developer Security & 2FA (Dev)', devOnly: true, color: '#a855f7' },
     { id: 'factoryReset', ar: 'إعادة تعيين المصنع', en: 'Factory Reset', danger: true, color: '#dc2626' },
   ];
@@ -1115,6 +1117,11 @@ export default function SettingsModal({ isOpen, onClose, settings, onSettingsCha
       {/* System: Fixed Trading Values (developer) */}
       {activeSystem === 'tradingValues' && user && isDeveloperEmail(user.email) && (
         <TradingValuesPanel lang={lang} />
+      )}
+
+      {/* System: Deployment mode (developer) */}
+      {activeSystem === 'deployment' && user && isDeveloperEmail(user.email) && (
+        <DeploymentPanel lang={lang} />
       )}
 
       {/* System: Factory Reset */}

@@ -1,0 +1,32 @@
+services:
+  - type: web
+    name: joseph-trading
+    runtime: node
+    plan: free
+    region: frankfurt
+    buildCommand: npm install && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeploy: true
+    envVars:
+      - key: NODE_ENV
+        value: production
+      - key: NODE_VERSION
+        value: "22"
+      # Public origin of this Render service (also saved from the dev panel).
+      - key: RENDER_APP_URL
+        sync: false
+      # Deploy hook from Render → Settings → Deploy Hook.
+      - key: RENDER_DEPLOY_HOOK_URL
+        sync: false
+      # Existing Vercel deploy hook (used by the dev panel's Vercel button).
+      - key: VERCEL_DEPLOY_HOOK_URL
+        sync: false
+      # Optional: lets the factory-reset route force-push the stable tag.
+      - key: GITHUB_PAT
+        sync: false
+      # Shared AI provider keys (same values used on Vercel).
+      - key: GEMINI_API_KEY
+        sync: false
+      - key: GROQ_API_KEY
+        sync: false

@@ -45,6 +45,9 @@ import AboutPage from './components/AboutPage';
 import SuggestionsPage from './components/SuggestionsPage';
 import TradeNowPage from './components/TradeNowPage';
 import { AutoTradeEngine, AUTO_OPEN_SOUND_EVENT } from './services/autoTradeEngine';
+import { deploymentFeatureAllowed } from './services/deploymentMode';
+import { useDeploymentMode } from './hooks/useDeploymentMode';
+import DeploymentGate from './components/DeploymentGate';
 import { playChampagnePop } from './lib/tradeSounds';
 import { pollMirrorEvents, listenMirrorEvents, isMirrorEnabled, setMirrorEnabled, publishDevBook } from './services/tradeMirror';
 import { publishSharedSignals, readSharedSignalFeed, applySignalTombstones } from './services/sharedSignals';
@@ -133,6 +136,12 @@ export default function App() {
   const [paymentRequestsCount, setPaymentRequestsCount] = useState(0);
   const [siteRequestsCount, setSiteRequestsCount] = useState(0);
   const isMobileDevice = useMobile();
+  // Live deployment mode (public Firestore doc). Re-renders every device the
+  // moment the developer switches Vercel / Local / Render / off.
+  const deployment = useDeploymentMode();
+  const deploymentSiteOpen = deploymentFeatureAllowed('browse');
+  const deploymentCanAnalyze = deploymentFeatureAllowed('analysis');
+  const deploymentCanTrade = deploymentFeatureAllowed('trading');
 
   useEffect(() => {
     const standalone = window.matchMedia('(display-mode: standalone)').matches || (window.navigator as any).standalone === true;
@@ -1182,6 +1191,13 @@ const isDeveloperSession = () => {
     // PAID-ONLY auto trading: the developer trades the developer feed, a paid
     // client trades ONLY their own analysed signals, a free/guest account never
     // feeds the engine (developer signals are read-only for them).
+    // Deployment control: Local mode / closed site stops client trading at once;
+    // the developer keeps working in every mode.
+    if (!deploymentFeatureAllowed('trading')) {
+      autoEngineRef.current?.stop();
+      autoEngineRef.current = null;
+      return;
+    }
     const entitledFeed = isDeveloperSession() ? topSignals : isPlanClient ? clientSignals : [];
     // Feed the engine the EXACT set the UI displays: Top 3 per category
     // (strong first, then confidence). No more opening extra trades outside the
@@ -1223,7 +1239,7 @@ const isDeveloperSession = () => {
         tradeMode,
       });
     }
-  }, [topSignals, clientSignals, user, autoTradeGen, isPlanClient, isScanningFinished]);
+  }, [topSignals, clientSignals, user, autoTradeGen, isPlanClient, isScanningFinished, deployment.mode]);
 
   useEffect(() => () => { autoEngineRef.current?.stop(); autoEngineRef.current = null; }, []);
 
@@ -2376,7 +2392,9 @@ const isDeveloperSession = () => {
   useEffect(() => { isFreshRadarSession(); }, []);
 
   useEffect(() => {
-    const allowed = isDeveloperSession() || planClientActive;
+    // Deployment control: a closed site or Local mode stops the client radar.
+    // The developer is never blocked (deploymentFeatureAllowed bypasses by email).
+    const allowed = (isDeveloperSession() || planClientActive) && deploymentFeatureAllowed('analysis');
     const isOn = autoSettings.isEnabled;
     const token = ++radarTokenRef.current;
 
@@ -2527,7 +2545,7 @@ const isDeveloperSession = () => {
     return () => {
       document.removeEventListener('visibilitychange', onVisibilityChange);
     };
-  }, [autoSettings.isEnabled, autoSettings.interval, user, planClientActive]);
+  }, [autoSettings.isEnabled, autoSettings.interval, user, planClientActive, deployment.mode]);
 
   // Build version check: force cache bust on new deploy
   useEffect(() => {
@@ -3847,7 +3865,7 @@ const started = planGrants
                 the user browses other pages. Opening a trade no longer requires
                 sitting on the trade page. */}
             <div className={effectivePage === 'trade' ? 'contents' : 'hidden'} aria-hidden={effectivePage !== 'trade'}>
-              <TradeNowPage lang={lang} user={user} signals={isDeveloperSession() ? topSignals : isPlanClient ? clientSignals : topSignals} canTrade={isDeveloperSession() || isPlanClient} canOpenManual={isDeveloperSession() || isPlanClient} tradeMode={isDeveloperSession() || isPlanClient ? 'paid' : 'free'} showAllTradeModes={isDeveloperSession()} />
+              <TradeNowPage lang={lang} user={user} signals={isDeveloperSession() ? topSignals : isPlanClient ? clientSignals : topSignals} canTrade={(isDeveloperSession() || isPlanClient) && deploymentCanTrade} canOpenManual={(isDeveloperSession() || isPlanClient) && deploymentCanTrade} tradeMode={isDeveloperSession() || isPlanClient ? 'paid' : 'free'} showAllTradeModes={isDeveloperSession()} />
             </div>
 
             {effectivePage === 'store' && (
@@ -4226,6 +4244,16 @@ const started = planGrants
           </div>
         </div>
       </footer>
+      {/* Deployment control: `off` closes the site to clients. The developer
+          bypasses it (isDeploymentDeveloper) and the gate hides automatically. */}
+      <DeploymentGate
+        open={!deploymentSiteOpen && !authModalOpen}
+        lang={lang}
+        onDeveloperLogin={() => openAuthModal(lang === 'ar'
+          ? 'سجّل الدخول بحساب المطور للوصول إلى الموقع أثناء إيقافه.'
+          : 'Sign in with the developer account to reach the site while it is closed.')}
+      />
+
     </div>
   );
 }

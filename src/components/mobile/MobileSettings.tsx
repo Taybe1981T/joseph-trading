@@ -3,6 +3,7 @@ import { Bell, Volume2, Globe, Shield, LogOut, LogIn, Loader2, RefreshCw, User, 
 import { Language } from '../../lib/i18n';
 import { useMobileMode } from '../../lib/mobileMode';
 import TradingValuesPanel from '../TradingValuesPanel';
+import DeploymentPanel from '../DeploymentPanel';
 import { StrategySettings } from '../../types';
 import { DEFAULT_STRATEGY_SETTINGS, mergeStrategySettings, resolveGoldenWindow } from '../../constants';
 import { DEFAULT_TRAILING_ACTIVATION_USD, DEFAULT_TRAILING_STEP_USD } from '../../lib/trailingStop';
@@ -43,7 +44,7 @@ interface MobileSettingsProps {
 
 // Mobile parity with desktop: Settings shows ONLY the system names (one per
 // line). Tapping a name opens that system's own page with its controls.
-export type MobileSystem = 'autoTrade' | 'thresholds' | 'trailing' | 'retrace' | 'sound' | 'language' | 'devLogin' | 'tradingValues';
+export type MobileSystem = 'autoTrade' | 'thresholds' | 'trailing' | 'retrace' | 'sound' | 'language' | 'devLogin' | 'tradingValues' | 'deployment';
 
 export function MobileSettings({
   autoTradeEnabled,
@@ -177,6 +178,7 @@ export function MobileSettings({
     { id: 'language', ar: 'اللغة', en: 'Language', color: '#8b5cf6' },
     { id: 'devLogin', ar: 'تسجيل دخول المطور', en: 'Developer Login', devOnly: true, color: '#f59e0b' },
     { id: 'tradingValues', ar: 'نظام القيم الثابتة للتداول (مطور)', en: 'Fixed Trading Values (Dev)', devOnly: true, color: '#14b8a6' },
+    { id: 'deployment', ar: 'وضع النشر والاستضافة (مطور)', en: 'Deployment Mode (Dev)', devOnly: true, color: '#0ea5e9' },
   ];
   // A client (free OR paid) may only change language and sound/alerts. Every
   // strategy/access control stays developer-only — there is no login-related
@@ -604,6 +606,10 @@ export function MobileSettings({
 
             {shownSystem === 'tradingValues' && mode.isDev && (
               <TradingValuesPanel lang={language} />
+            )}
+
+            {shownSystem === 'deployment' && mode.isDev && (
+              <DeploymentPanel lang={language} />
             )}
           </div>
         </>

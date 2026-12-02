@@ -7,6 +7,7 @@ import { onRateLimited, waitIfRateLimited } from "./rateLimitTracker";
 import { fetchMarketDataDirect } from './apiDirect';
 import { computeVolumeQuality } from './volumeQuality';
 import { callAIServer } from './aiPool';
+import { assertDeploymentAllowed } from './deploymentMode';
 import { getCorrelationGroup } from "./portfolioRiskService";
 import { readClientOwnKeyForEmails, clientEmailsFor, currentUserEmail, isDeveloperKeyAllowed } from '../lib/clientScope';
 import {
@@ -858,6 +859,9 @@ export async function analyzeMarketBatch(
   onProgress?: (current: string, total: number, index: number, failed?: number) => void,
   signal?: AbortSignal,
 ): Promise<{ results: AnalysisResult[]; errors: { symbol: string; error: string }[]; aborted?: boolean }> {
+  // Deployment control (client side): Local mode / closed site stops client
+  // analysis here, at the single batch choke point used by desktop + phone.
+  assertDeploymentAllowed('analysis', lang);
   const results: AnalysisResult[] = [];
   const errors: { symbol: string; error: string }[] = [];
   const total = paramsList.length;
@@ -957,6 +961,9 @@ export async function analyzeMarket(params: {
   lang?: string;
 }): Promise<AnalysisResult> {
   const { symbol, type, timeframe, tradingStyle, settings = DEFAULT_STRATEGY_SETTINGS, lang = 'en' } = params;
+  // Deployment control (client side): Local mode / closed site stops client
+  // analysis at the single-market choke point too (manual + radar).
+  assertDeploymentAllowed('analysis', lang);
   // Language of the UI: every generated label/reason is emitted in this language
   // so an English site never shows Arabic fragments inside the analysis reasons.
   const isAr = lang === 'ar';
