@@ -8,6 +8,7 @@ import { Language } from '../lib/i18n';
 import { isDeveloperEmail, DEVELOPER_EMAILS } from '../lib/clientIds';
 import TradingValuesPanel from './TradingValuesPanel';
 import { RETRACE_TIMEFRAMES } from '../services/retraceFilter';
+import { TRAILING_CATEGORY_ROWS, DEFAULT_TRAILING_ACTIVATION_USD, DEFAULT_TRAILING_STEP_USD } from '../lib/trailingStop';
 
 interface SettingsModalProps {
   isOpen: boolean;
@@ -553,8 +554,54 @@ export default function SettingsModal({ isOpen, onClose, settings, onSettingsCha
           </button>
           <div className="rounded-xl border border-emerald-500/20 bg-emerald-500/5 p-4 text-sm leading-7 text-brand-text/70">
             {isAr
-              ? 'يُحسب التريلنغ ستوب تلقائياً من الرصيد (لا من حجم اللوت) لكل الفئات: عند 1000$ تفعيل 0$ وخطوة 5$، وكل زيادة 1000$ تضيف 5$ للتفعيل و2$ للخطوة. مثال: عند 10000$ → تفعيل 45$ وخطوة 23$.'
-              : 'Trailing is now derived from BALANCE (never lot size), identically for every category: at $1,000 activation $0 / step $5, and every extra $1,000 adds $5 activation and $2 step. Example: $10,000 -> activation $45 / step $23.'}
+              ? 'قيم ثابتة بالدولار لكل فئة، تُطبق مباشرة على الصفقات الجديدة والمفتوحة ولا تتأثر بالرصيد. «التفعيل» هو الربح المطلوب لبدء تحريك الوقف، و«الخطوة» هي الربح الذي يُقفل عند كل نافذة. لا يمكن أن يقل التفعيل عن خطوة واحدة. القيم الافتراضية 45/23 تعادل قاعدة الرصيد عند 10,000$.'
+              : 'Fixed USD values per category, applied directly to new and open trades and independent of balance. "Activation" is the profit needed before the stop moves; "Step" is the profit locked on each window. Activation can never be below one full step. Defaults 45/23 equal the old balance rule at $10,000.'}
+          </div>
+
+          <div className="space-y-3">
+            {TRAILING_CATEGORY_ROWS.map((row) => {
+              const activationKey = `trailingActivation${row.suffix}USD` as keyof StrategySettings;
+              const stepKey = `trailingStep${row.suffix}USD` as keyof StrategySettings;
+              const activation = Number((settings as any)[activationKey] ?? DEFAULT_TRAILING_ACTIVATION_USD);
+              const step = Number((settings as any)[stepKey] ?? DEFAULT_TRAILING_STEP_USD);
+              return (
+                <div key={row.key} className="rounded-2xl border border-white/10 bg-black/20 p-4">
+                  <div className="flex items-center justify-between gap-3 mb-1">
+                    <div className="text-lg md:text-xl font-black text-emerald-300">{isAr ? row.ar : row.en}</div>
+                    <button
+                      type="button"
+                      onClick={() => onSettingsChange({
+                        ...settings,
+                        [activationKey]: DEFAULT_TRAILING_ACTIVATION_USD,
+                        [stepKey]: DEFAULT_TRAILING_STEP_USD,
+                      })}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/5 hover:bg-white/10 border border-white/10 text-xs md:text-sm font-bold text-brand-text/60 hover:text-amber-400 transition-all">
+                      <RotateCcw size={14} /> {isAr ? 'افتراضي' : 'Default'}
+                    </button>
+                  </div>
+                  <NumberInput
+                    label={isAr ? 'التفعيل (USD)' : 'Activation (USD)'}
+                    value={activation}
+                    onChange={(v) => handleChange(activationKey, v)}
+                    min={0}
+                    max={100000}
+                    color="text-emerald-300"
+                    suffix="$"
+                    desc={isAr ? 'الربح غير المحقق المطلوب قبل أن يبدأ الوقف بالتحرك' : 'Unrealised profit required before the stop starts moving'}
+                  />
+                  <NumberInput
+                    label={isAr ? 'الخطوة (USD)' : 'Step (USD)'}
+                    value={step}
+                    onChange={(v) => handleChange(stepKey, v)}
+                    min={0.01}
+                    max={100000}
+                    color="text-amber-300"
+                    suffix="$"
+                    desc={isAr ? 'الربح الذي يُقفل عند كل نافذة تفعيل مكتملة' : 'Profit locked on each completed activation window'}
+                  />
+                </div>
+              );
+            })}
           </div>
         </div>
       </div>

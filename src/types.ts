@@ -187,8 +187,20 @@ export interface StrategySettings {
   goldenConfMaxStocks?: number;
   goldenConfMinMetals?: number;
   goldenConfMaxMetals?: number;
-  // ── Trailing stop (balance-based; legacy lot fields are ignored) ──
+  // ── Trailing stop ──
   trailingEnabled?: boolean;           // master on/off for the trailing stop (default true)
+  // Per-category fixed USD values (Settings → Trailing Stop). Activation is the
+  // unrealised profit required before the stop moves; step is the profit locked
+  // on every completed window. Balance no longer scales these once set.
+  trailingActivationForexUSD?: number;
+  trailingStepForexUSD?: number;
+  trailingActivationCryptoUSD?: number;
+  trailingStepCryptoUSD?: number;
+  trailingActivationStocksUSD?: number;
+  trailingStepStocksUSD?: number;
+  trailingActivationMetalsUSD?: number;
+  trailingStepMetalsUSD?: number;
+  // Legacy fields, kept for backward compatibility.
   trailingBaseActivationUSD?: number;  // legacy field, kept for backward compatibility
   trailingBaseStepUSD?: number;        // legacy field, kept for backward compatibility
   trailingActivationLotStep?: number;  // legacy field, kept for backward compatibility

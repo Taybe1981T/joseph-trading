@@ -1,4 +1,4 @@
-import { calcTrailingStop, isTrailingStopEnabled } from '../src/lib/trailingStop';
+import { calcTrailingStop, isTrailingStopEnabled, resolveTrailingValues } from '../src/lib/trailingStop';
 
 let ok = true;
 function check(label: string, actual: unknown, expected: unknown) {
@@ -69,6 +69,35 @@ store['strategy_settings'] = JSON.stringify({ trailingEnabled: false });
 check('explicit OFF disables trailing', isTrailingStopEnabled(), false);
 store['strategy_settings'] = 'not-json';
 check('corrupt setting falls back to enabled', isTrailingStopEnabled(), true);
+
+// 7) Per-category fixed USD values (Settings → Trailing Stop). Each category is
+// independent, and the values must NOT scale with the balance.
+delete store['strategy_settings'];
+const defaults = resolveTrailingValues('forex');
+check('default activation (10k rule)', defaults.activationUSD, 45);
+check('default step (10k rule)', defaults.stepUSD, 23);
+
+store['strategy_settings'] = JSON.stringify({
+  trailingActivationCryptoUSD: 12.5,
+  trailingStepCryptoUSD: 4,
+  trailingActivationMetalsUSD: 30,
+  trailingStepMetalsUSD: 10,
+});
+const cryptoValues = resolveTrailingValues('crypto');
+check('crypto category values', [cryptoValues.activationUSD, cryptoValues.stepUSD], [12.5, 4]);
+check('crypto category key', cryptoValues.category, 'crypto');
+const metalsValues = resolveTrailingValues('metals');
+check('metals category values', [metalsValues.activationUSD, metalsValues.stepUSD], [30, 10]);
+const stocksValues = resolveTrailingValues('stocks');
+check('untouched category uses defaults', [stocksValues.activationUSD, stocksValues.stepUSD], [45, 23]);
+
+// Fixed activation/step win over the balance fallback on every account size.
+const smallAccount = calcTrailingStop({ qty: 0.01, openPnlUSD: 12, balance: 1000, activationUSD: 10, stepUSD: 4 });
+const bigAccount = calcTrailingStop({ qty: 0.01, openPnlUSD: 12, balance: 100000, activationUSD: 10, stepUSD: 4 });
+check('fixed values ignore the balance', [smallAccount.activationUSD, smallAccount.stepUSD, smallAccount.offsetUSD],
+  [bigAccount.activationUSD, bigAccount.stepUSD, bigAccount.offsetUSD]);
+check('fixed activation locks the configured step', [smallAccount.active, smallAccount.offsetUSD], [true, 4]);
+check('activation is never below one step', calcTrailingStop({ qty: 0.01, openPnlUSD: 5, balance: 1000, activationUSD: 1, stepUSD: 5 }).activationUSD, 5);
 
 console.log(ok ? '\nPASS: balance-based trailing never parks the stop at entry' : '\nFAIL');
 if (!ok) process.exitCode = 1;

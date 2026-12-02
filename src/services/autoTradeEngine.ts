@@ -17,7 +17,7 @@ import {
   getTradeStore,
   type PaperTrade,
 } from './paperTradingService';
-import { calcTrailingStop } from '../lib/trailingStop';
+import { calcTrailingStop, resolveTrailingValues } from '../lib/trailingStop';
 import {
   tradeQtyFor,
   resolveRiskLevels,
@@ -72,28 +72,6 @@ function enqueuePendingOpen(sym: string, p: PendingOpen) {
 function consumePendingOpen(sym: string) {
   const all = readPending();
   if (all[sym]) { delete all[sym]; writePending(all); }
-}
-
-// Trailing settings (mirrors TradeNowPage's local copy so the global engine can
-// trail auto trades on every page, not just the trade page).
-function loadTrailingSettings(): { enabled: boolean; baseActivationUSD: number; baseStepUSD: number; activationLotStep: number; stepLotStep: number } {
-  const fallback = { enabled: true, baseActivationUSD: 5, baseStepUSD: 2, activationLotStep: 2, stepLotStep: 1 };
-  try {
-    const raw = JSON.parse(localStorage.getItem('strategy_settings') || 'null');
-    if (!raw || typeof raw !== 'object') return fallback;
-    // Read the SAME keys the UI writes (TradeNowPage / mobileTradeBridge /
-    // SettingsModal). The old code read raw.enabled / raw.baseActivationUSD,
-    // which are never saved — so trailing was always ON with the fallback $5/$2
-    // no matter what the owner configured, moving the stop to breakeven on the
-    // first tick and closing forex trades at ~0 before TP was ever reached.
-    return {
-      enabled: raw.trailingEnabled !== false,
-      baseActivationUSD: typeof raw.trailingBaseActivationUSD === 'number' && raw.trailingBaseActivationUSD > 0 ? raw.trailingBaseActivationUSD : fallback.baseActivationUSD,
-      baseStepUSD: typeof raw.trailingBaseStepUSD === 'number' && raw.trailingBaseStepUSD > 0 ? raw.trailingBaseStepUSD : fallback.baseStepUSD,
-      activationLotStep: typeof raw.trailingActivationLotStep === 'number' && raw.trailingActivationLotStep >= 0 ? raw.trailingActivationLotStep : fallback.activationLotStep,
-      stepLotStep: typeof raw.trailingStepLotStep === 'number' && raw.trailingStepLotStep >= 0 ? raw.trailingStepLotStep : fallback.stepLotStep,
-    };
-  } catch { return fallback; }
 }
 
 // Local category detection (mirrors TradeNowPage) so the engine stays fully
@@ -232,15 +210,16 @@ export class AutoTradeEngine {
 
         // ── DYNAMIC TRAILING STOP (same logic as the manual engine) ──
         if (typeof t.qty === 'number' && t.qty > 0 && typeof t.entryPrice === 'number') {
-          const ts = loadTrailingSettings();
+          const ts = resolveTrailingValues(t.category || detectCategory(t.symbol));
           // The Trailing Stop master switch is authoritative. The developer
           // "Fixed Trading Values" system may fix qty/SL/TP, but it must never
           // re-enable trailing after the owner switched it OFF.
           if (ts.enabled) {
             const pnlUSD = calcPnl(t, price);
-            // Balance is the only scaling input now (no lot/base-unit scaling).
+            // Fixed per-category activation/step (Settings → Trailing Stop).
             const trail = calcTrailingStop({
               qty: t.qty, openPnlUSD: pnlUSD, balance,
+              activationUSD: ts.activationUSD, stepUSD: ts.stepUSD,
             });
             if (trail.active && trail.offsetUSD > 0) {
               const above = t.side === 'buy';

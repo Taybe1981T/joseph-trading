@@ -1,5 +1,6 @@
 import { StrategySettings, MarketType, TradingStyle } from "./types";
 import { TOP_CRYPTO_SYMBOLS } from './data/topCrypto100';
+import { DEFAULT_TRAILING_ACTIVATION_USD, DEFAULT_TRAILING_STEP_USD } from './lib/trailingStop';
 
 /**
  * The ONE place where engine rules differ by category.
@@ -180,12 +181,23 @@ export const DEFAULT_STRATEGY_SETTINGS: StrategySettings = {
   goldenConfMaxStocks: 85,
   goldenConfMinMetals: 70,
   goldenConfMaxMetals: 85,
-  // ── Trailing stop (balance-based; legacy lot fields are ignored) ──
-  trailingEnabled: true,    // master on/off (each TradeNowPage tick checks it)
-  trailingBaseActivationUSD: 5,  // legacy field, kept for old saved settings
-  trailingBaseStepUSD: 2,        // legacy field, kept for old saved settings
-  trailingActivationLotStep: 2,  // legacy field, kept for old saved settings
-  trailingStepLotStep: 1,        // legacy field, kept for old saved settings
+  // ── Trailing stop ──
+  trailingEnabled: true,    // master on/off (each tick checks it)
+  // Per-category fixed USD values (editable in Settings → Trailing Stop).
+  // Defaults equal the old balance rule at the standard $10,000 account.
+  trailingActivationForexUSD: DEFAULT_TRAILING_ACTIVATION_USD,
+  trailingStepForexUSD: DEFAULT_TRAILING_STEP_USD,
+  trailingActivationCryptoUSD: DEFAULT_TRAILING_ACTIVATION_USD,
+  trailingStepCryptoUSD: DEFAULT_TRAILING_STEP_USD,
+  trailingActivationStocksUSD: DEFAULT_TRAILING_ACTIVATION_USD,
+  trailingStepStocksUSD: DEFAULT_TRAILING_STEP_USD,
+  trailingActivationMetalsUSD: DEFAULT_TRAILING_ACTIVATION_USD,
+  trailingStepMetalsUSD: DEFAULT_TRAILING_STEP_USD,
+  // Legacy fields, kept for old saved settings.
+  trailingBaseActivationUSD: 5,
+  trailingBaseStepUSD: 2,
+  trailingActivationLotStep: 2,
+  trailingStepLotStep: 1,
 };
 
 /** Fixed crypto universe size — shared by desktop manual, radar and mobile. */

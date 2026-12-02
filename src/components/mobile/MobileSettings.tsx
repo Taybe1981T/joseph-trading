@@ -5,6 +5,7 @@ import { useMobileMode } from '../../lib/mobileMode';
 import TradingValuesPanel from '../TradingValuesPanel';
 import { StrategySettings } from '../../types';
 import { DEFAULT_STRATEGY_SETTINGS, mergeStrategySettings, resolveGoldenWindow } from '../../constants';
+import { DEFAULT_TRAILING_ACTIVATION_USD, DEFAULT_TRAILING_STEP_USD } from '../../lib/trailingStop';
 import { RETRACE_TIMEFRAMES } from '../../services/retraceFilter';
 import { applyRetraceAllCategoriesMigration } from '../../lib/retraceMigration';
 import { DEV_SETTINGS_EVENT } from '../../services/devSettingsSync';
@@ -42,7 +43,7 @@ interface MobileSettingsProps {
 
 // Mobile parity with desktop: Settings shows ONLY the system names (one per
 // line). Tapping a name opens that system's own page with its controls.
-export type MobileSystem = 'autoTrade' | 'thresholds' | 'retrace' | 'sound' | 'language' | 'devLogin' | 'tradingValues';
+export type MobileSystem = 'autoTrade' | 'thresholds' | 'trailing' | 'retrace' | 'sound' | 'language' | 'devLogin' | 'tradingValues';
 
 export function MobileSettings({
   autoTradeEnabled,
@@ -119,6 +120,7 @@ export function MobileSettings({
   }, []);
   const [retraceDrafts, setRetraceDrafts] = useState<Record<string, string>>({});
   const [thresholdDrafts, setThresholdDrafts] = useState<Record<string, string>>({});
+  const [trailingDrafts, setTrailingDrafts] = useState<Record<string, string>>({});
 
   const retraceRows: Array<{ suffix: 'Forex' | 'Crypto' | 'Stocks' | 'Metals'; ar: string; en: string }> = [
     { suffix: 'Forex', ar: 'الفوركس', en: 'Forex' },
@@ -148,6 +150,10 @@ export function MobileSettings({
           dirty = true;
         }
       }
+      const activation = parseFloat(toWesternDigits(trailingDrafts[`activation${row.suffix}`] ?? '').trim());
+      if (Number.isFinite(activation)) { next[`trailingActivation${row.suffix}USD`] = Math.max(0, Math.min(100000, activation)); dirty = true; }
+      const step = parseFloat(toWesternDigits(trailingDrafts[`step${row.suffix}`] ?? '').trim());
+      if (Number.isFinite(step)) { next[`trailingStep${row.suffix}USD`] = Math.max(0.01, Math.min(100000, step)); dirty = true; }
     }
     if (dirty) {
       setStrategy(next);
@@ -156,6 +162,7 @@ export function MobileSettings({
     }
     setRetraceDrafts({});
     setThresholdDrafts({});
+    setTrailingDrafts({});
     // Drafts are read at the moment the icon is tapped; re-running on every
     // keystroke would erase what the user is still typing.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -164,6 +171,7 @@ export function MobileSettings({
   const systems: Array<{ id: MobileSystem; ar: string; en: string; devOnly?: boolean; color: string }> = [
     { id: 'autoTrade', ar: 'التداول التلقائي', en: 'Auto Trade', color: '#3b82f6' },
     { id: 'thresholds', ar: 'عتبات الثقة والنطاق الذهبي', en: 'Confidence & Golden Window', color: '#8b5cf6' },
+    { id: 'trailing', ar: 'الوقف المتحرك (Trailing Stop)', en: 'Trailing Stop', color: '#10b981' },
     { id: 'retrace', ar: 'فلتر التراجع (شموع الارتداد) — التأكيد الأخير', en: 'Retrace Filter (Pullback Candles)', color: '#ef4444' },
     { id: 'sound', ar: 'الصوت والتنبيهات', en: 'Sound & Alerts', color: '#10b981' },
     { id: 'language', ar: 'اللغة', en: 'Language', color: '#8b5cf6' },
@@ -325,6 +333,109 @@ export function MobileSettings({
                       <div style={{ fontSize: 11, color: '#888' }}>
                         {isAr ? `الافتراضي لهذه الفئة: ${defaultMin} / ${defaultMax}` : `Category default: ${defaultMin} / ${defaultMax}`}
                       </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+
+            {shownSystem === 'trailing' && (
+              <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+                <div style={{ fontSize: 12, color: '#aaa', lineHeight: 1.7 }}>
+                  {isAr
+                    ? 'قيم ثابتة بالدولار لكل فئة، تُطبق مباشرة على الصفقات الجديدة والمفتوحة ولا تتأثر بالرصيد. «التفعيل» هو الربح المطلوب لبدء تحريك الوقف، و«الخطوة» هي الربح الذي يُقفل عند كل نافذة. لا يمكن أن يقل التفعيل عن خطوة واحدة. الافتراضي 45/23 يعادل قاعدة الرصيد عند 10,000$.'
+                    : 'Fixed USD values per category, applied directly to new and open trades and independent of balance. "Activation" is the profit needed before the stop moves; "Step" is the profit locked on each window. Activation can never be below one full step. Defaults 45/23 equal the old balance rule at $10,000.'}
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => updateStrategy('trailingEnabled', strategy.trailingEnabled === false)}
+                  style={{
+                    width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+                    gap: 10, padding: '12px', borderRadius: 10, cursor: 'pointer', textAlign: 'right',
+                    background: strategy.trailingEnabled !== false ? 'rgba(16,185,129,0.12)' : '#151515',
+                    border: `2px solid ${strategy.trailingEnabled !== false ? 'rgba(16,185,129,0.5)' : '#2a2a2a'}`,
+                    color: strategy.trailingEnabled !== false ? '#34d399' : '#bbb',
+                  }}
+                >
+                  <span style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
+                    <span style={{ fontSize: 14, fontWeight: 900 }}>
+                      {isAr ? 'تفعيل الوقف المتحرك (Trailing Stop)' : 'Enable Trailing Stop'}
+                    </span>
+                    <span style={{ fontSize: 11, opacity: 0.75 }}>
+                      {strategy.trailingEnabled !== false
+                        ? (isAr ? 'مفعّل — يتبع الربح بخطوات ثابتة لكل فئة' : 'On — trails profit in fixed per-category steps')
+                        : (isAr ? 'معطّل — الوقف يبقى كما هو' : 'Off — the stop stays where it is')}
+                    </span>
+                  </span>
+                  <span style={{ width: 44, height: 24, borderRadius: 99, background: strategy.trailingEnabled !== false ? '#10b981' : '#3a3a3a', display: 'flex', alignItems: 'center', padding: 2, flexShrink: 0 }}>
+                    <span style={{ width: 20, height: 20, borderRadius: '50%', background: '#fff', transform: `translateX(${strategy.trailingEnabled !== false ? 20 : 0}px)`, transition: 'transform .15s' }} />
+                  </span>
+                </button>
+
+                {retraceRows.map((row) => {
+                  const activationKey = `trailingActivation${row.suffix}USD` as keyof StrategySettings;
+                  const stepKey = `trailingStep${row.suffix}USD` as keyof StrategySettings;
+                  const activationValue = Number((strategy as any)[activationKey] ?? DEFAULT_TRAILING_ACTIVATION_USD);
+                  const stepValue = Number((strategy as any)[stepKey] ?? DEFAULT_TRAILING_STEP_USD);
+
+                  const renderNumber = (
+                    kind: 'activation' | 'step',
+                    key: keyof StrategySettings,
+                    value: number,
+                    min: number,
+                    labelAr: string,
+                    labelEn: string,
+                  ) => {
+                    const draftKey = `${kind}${row.suffix}`;
+                    const draft = trailingDrafts[draftKey];
+                    return (
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+                        <span style={{ fontSize: 13, fontWeight: 700, color: '#ddd' }}>{isAr ? labelAr : labelEn}</span>
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
+                          <input
+                            type="text"
+                            inputMode="decimal"
+                            dir="ltr"
+                            value={draft !== undefined ? draft : String(value)}
+                            onChange={(e) => {
+                              const western = toWesternDigits(e.target.value).replace(/[^0-9.]/g, '');
+                              setTrailingDrafts((prev) => ({ ...prev, [draftKey]: western }));
+                            }}
+                            onBlur={() => {
+                              const n = parseFloat(trailingDrafts[draftKey] ?? '');
+                              if (Number.isFinite(n)) updateStrategy(key, Math.max(min, Math.min(100000, n)));
+                              setTrailingDrafts((prev) => {
+                                const next = { ...prev };
+                                delete next[draftKey];
+                                return next;
+                              });
+                            }}
+                            style={{ width: 78, textAlign: 'center', padding: '8px 10px', borderRadius: 8, border: '1px solid #3a3a3a', background: '#111', color: '#fff', fontWeight: 900, fontSize: 15 }}
+                          />
+                          <span style={{ fontSize: 12, color: '#f59e0b', fontWeight: 900 }}>$</span>
+                        </div>
+                      </div>
+                    );
+                  };
+
+                  return (
+                    <div key={row.suffix} style={{ border: '1px solid #333', borderRadius: 12, padding: 12, display: 'flex', flexDirection: 'column', gap: 10, background: '#0b0b0b' }}>
+                      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                        <span style={{ fontSize: 15, fontWeight: 900, color: '#10b981' }}>{isAr ? row.ar : row.en}</span>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateStrategy(activationKey, DEFAULT_TRAILING_ACTIVATION_USD);
+                            updateStrategy(stepKey, DEFAULT_TRAILING_STEP_USD);
+                          }}
+                          style={{ fontSize: 11, fontWeight: 800, color: '#fbbf24', background: 'rgba(245,158,11,0.1)', border: '1px solid rgba(245,158,11,0.35)', borderRadius: 8, padding: '6px 10px', cursor: 'pointer' }}
+                        >
+                          {isAr ? 'افتراضي' : 'Default'}
+                        </button>
+                      </div>
+                      {renderNumber('activation', activationKey, activationValue, 0, 'التفعيل (USD)', 'Activation (USD)')}
+                      {renderNumber('step', stepKey, stepValue, 0.01, 'الخطوة (USD)', 'Step (USD)')}
                     </div>
                   );
                 })}

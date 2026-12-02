@@ -17,7 +17,7 @@ import {
 import { getTradeStore, calcPnl, START_BALANCE, getLivePrices, isMarketOpen } from '../../services/paperTradingService';
 import { broadcastMirrorEvent, resetEventFor, publishDevBook } from '../../services/tradeMirror';
 import { notionalInUSD, usdToPrice } from '../../lib/positionMath';
-import { calcTrailingStop, isTrailingStopEnabled } from '../../lib/trailingStop';
+import { calcTrailingStop, resolveTrailingValues } from '../../lib/trailingStop';
 import type { PaperTrade } from '../../services/paperTradingService';
 import { tradeQtyFor } from '../../services/tradingValues';
 import TradingViewEmbed from '../TradingViewEmbed';
@@ -135,14 +135,17 @@ export function MobileNewTrade({ quotes, defaultSymbol, lang, balance, signalFor
   const chartLivePrice = current?.bid ?? null;
   // Trailing-stop price drawn on the chart (USD-based, per-position settings).
   const chartCategory = openForSymbol?.category || detectMobileTradeCategory(symbol);
+  const chartTrailing = resolveTrailingValues(chartCategory);
   let chartTrailingPrice: number | null = null;
-  if (isTrailingStopEnabled() && openForSymbol && openForSymbol.qty > 0 && openForSymbol.entryPrice > 0) {
+  if (chartTrailing.enabled && openForSymbol && openForSymbol.qty > 0 && openForSymbol.entryPrice > 0) {
     const live = chartLivePrice ?? openForSymbol.entryPrice;
     const pnl = calcPnl(openForSymbol, live);
     const tr = calcTrailingStop({
       qty: openForSymbol.qty,
       openPnlUSD: pnl,
       balance,
+      activationUSD: chartTrailing.activationUSD,
+      stepUSD: chartTrailing.stepUSD,
     });
     if (tr.active && tr.offsetUSD > 0) {
       const isBuy = openForSymbol.side === 'buy';

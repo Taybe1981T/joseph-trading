@@ -26,6 +26,7 @@ import {
 } from './tradingValues';
 import { currentTradeMode, stampLegacyTradeModes } from '../lib/tradeMode';
 import { isDeveloperEmail } from '../lib/clientIds';
+import { resolveTrailingValues } from '../lib/trailingStop';
 import { broadcastMirrorEvent, closeEventFor, openEventFor, publishDevBook } from './tradeMirror';
 
 export const MOBILE_AUTO_TRADE_KEY = 'paper_trading_auto_trade';
@@ -243,20 +244,6 @@ let mobileEngine: AutoTradeEngine | null = null;
 // Without this, auto trades opened on mobile would sit unmanaged.
 let posMgrTimer: ReturnType<typeof setInterval> | null = null;
 
-function loadMobileTrailing(): { enabled: boolean; baseActivationUSD: number; baseStepUSD: number; activationLotStep: number; stepLotStep: number } {
-  const fallback = { enabled: true, baseActivationUSD: 5, baseStepUSD: 2, activationLotStep: 2, stepLotStep: 1 };
-  try {
-    const s = JSON.parse(localStorage.getItem('strategy_settings') || '{}');
-    return {
-      enabled: (s as any).trailingEnabled ?? fallback.enabled,
-      baseActivationUSD: (s as any).trailingBaseActivationUSD ?? fallback.baseActivationUSD,
-      baseStepUSD: (s as any).trailingBaseStepUSD ?? fallback.baseStepUSD,
-      activationLotStep: (s as any).trailingActivationLotStep ?? fallback.activationLotStep,
-      stepLotStep: (s as any).trailingStepLotStep ?? fallback.stepLotStep,
-    };
-  } catch { return fallback; }
-}
-
 async function mobileManagePositions(): Promise<void> {
   let store: ReturnType<typeof getTradeStore>;
   try { store = getTradeStore(mobileTradeUser() as any); } catch { return; }
@@ -268,7 +255,6 @@ async function mobileManagePositions(): Promise<void> {
   } catch { return; }
   const open = all.filter((t) => t.status === 'open');
   if (!open.length) return;
-  const cfg = loadMobileTrailing();
   let changed = false;
   // ONE batched price fetch for every open position instead of one
   // sequential /api/quote request per position.
@@ -311,16 +297,19 @@ async function mobileManagePositions(): Promise<void> {
       continue;
     }
     // 2) Trailing stop — the Settings → Trailing Stop master switch is
-    // authoritative. Developer fixed values may fix qty/SL/TP, but they must
-    // never re-enable trailing after the owner switched it OFF.
-    if (!cfg.enabled) continue;
+    // authoritative, with fixed activation/step values for this category.
+    // Developer fixed values may fix qty/SL/TP, but they must never re-enable
+    // trailing after the owner switched it OFF.
+    const ts = resolveTrailingValues(t.category || detectMobileTradeCategory(t.symbol));
+    if (!ts.enabled) continue;
     try {
       const { calcTrailingStop } = await import('../lib/trailingStop');
       const { usdToPrice } = await import('../lib/positionMath');
       const pnl = calcPnl(t, price);
-      // Balance is the only scaling input now (no lot/base-unit scaling).
+      // Fixed per-category activation/step (Settings → Trailing Stop).
       const tr = calcTrailingStop({
         qty: t.qty, openPnlUSD: pnl, balance,
+        activationUSD: ts.activationUSD, stepUSD: ts.stepUSD,
       });
       if (tr.active && tr.offsetUSD > 0 && typeof t.qty === 'number' && t.qty > 0 && typeof t.entryPrice === 'number' && t.entryPrice > 0) {
         const newSl = usdToPrice(t.symbol, tr.offsetUSD, t.entryPrice, isBuy, t.qty, t.category || detectMobileTradeCategory(t.symbol));

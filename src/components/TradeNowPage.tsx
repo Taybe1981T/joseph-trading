@@ -14,7 +14,7 @@ import { searchSymbols, catEmoji, SuggestedSymbol } from '../services/symbolSugg
 import { playOpenSound, playCloseSound, playDragTick } from '../lib/tradeSounds';
 import { pricesToUsd, usdToPrice, slAmountUSD, notionalInUSD } from '../lib/positionMath';
 import { toTvSymbol as toTvSymbolShared } from '../lib/tvSymbol';
-import { calcTrailingStop } from '../lib/trailingStop';
+import { calcTrailingStop, resolveTrailingValues } from '../lib/trailingStop';
 import {
   getTradingValuesOverride,
   tradeQtyFor,
@@ -83,25 +83,6 @@ function loadHiddenSymbols(): string[] {
 
 function loadAddedByCategory(): Record<string, string[]> {
   try { return JSON.parse(localStorage.getItem(ADDED_CAT_KEY) || '{}'); } catch { return {}; }
-}
-
-// ── Trailing-stop owner settings (stored in strategy_settings by the dev) ──
-// Read fresh on every tick so a settings change applies to live trades with no
-// reload. Defaults mirror the product rule: 0.01 lot → $5 arm / $2 step,
-// +$2 arm / +$1 step per extra 0.01-lot unit.
-const STRATEGY_KEY = 'strategy_settings';
-function loadTrailingSettings(): { enabled: boolean; baseActivationUSD: number; baseStepUSD: number; activationLotStep: number; stepLotStep: number } {
-  const fallback = { enabled: true, baseActivationUSD: 5, baseStepUSD: 2, activationLotStep: 2, stepLotStep: 1 };
-  try {
-    const raw = JSON.parse(localStorage.getItem(STRATEGY_KEY) || '{}');
-    return {
-      enabled: raw.trailingEnabled !== false,
-      baseActivationUSD: typeof raw.trailingBaseActivationUSD === 'number' && raw.trailingBaseActivationUSD > 0 ? raw.trailingBaseActivationUSD : 5,
-      baseStepUSD: typeof raw.trailingBaseStepUSD === 'number' && raw.trailingBaseStepUSD > 0 ? raw.trailingBaseStepUSD : 2,
-      activationLotStep: typeof raw.trailingActivationLotStep === 'number' && raw.trailingActivationLotStep >= 0 ? raw.trailingActivationLotStep : 2,
-      stepLotStep: typeof raw.trailingStepLotStep === 'number' && raw.trailingStepLotStep >= 0 ? raw.trailingStepLotStep : 1,
-    };
-  } catch { return fallback; }
 }
 
 function toTvSymbol(sym: string): string {
@@ -621,10 +602,13 @@ export default function TradeNowPage({ lang, user, signals = [], canTrade = true
       // The Trailing Stop master switch in settings is authoritative: when the
       // owner turns it OFF the stop must stay where it is, even if the
       // developer "Fixed Trading Values" system is active.
-      if (typeof t.qty === 'number' && t.qty > 0 && typeof t.entryPrice === 'number' && loadTrailingSettings().enabled) {
+      if (typeof t.qty === 'number' && t.qty > 0 && typeof t.entryPrice === 'number') {
+        const ts = resolveTrailingValues(t.category || detectCategory(t.symbol));
+        if (ts.enabled) {
         const pnlUSD = calcPnl(t, price);
         const trail = calcTrailingStop({
           qty: t.qty, openPnlUSD: pnlUSD, balance,
+          activationUSD: ts.activationUSD, stepUSD: ts.stepUSD,
         });
         // The trail only arms after at least one full step of profit, so an
         // active result always places the stop in profit (never at entry).
@@ -654,6 +638,7 @@ export default function TradeNowPage({ lang, user, signals = [], canTrade = true
             }
           }
         } // end if(trail.active)
+        } // end if(ts.enabled)
       }
 
       const hitTp = t.tp != null && ((t.side === 'buy' && price >= t.tp) || (t.side === 'sell' && price <= t.tp));
@@ -1918,17 +1903,21 @@ export default function TradeNowPage({ lang, user, signals = [], canTrade = true
                     // trade's stop into profit (breakeven lock or beyond). The chart
                     // recolours the SL line gold + "TS" when true.
                     let trailingActive = false;
-                    if (activeTrade && loadTrailingSettings().enabled && typeof activeTrade.qty === 'number' && activeTrade.qty > 0 && typeof activeTrade.entryPrice === 'number' && typeof activeTrade.sl === 'number') {
+                    if (activeTrade && typeof activeTrade.qty === 'number' && activeTrade.qty > 0 && typeof activeTrade.entryPrice === 'number' && typeof activeTrade.sl === 'number') {
+                      const ts = resolveTrailingValues(activeTrade.category || detectCategory(activeTrade.symbol));
+                      if (ts.enabled) {
                       const live = (typeof livePrice === 'number' ? livePrice : activeTrade.entryPrice) as number;
                       const pnl = calcPnl(activeTrade, live);
                       const trail = calcTrailingStop({
                         qty: activeTrade.qty, openPnlUSD: pnl, balance,
+                        activationUSD: ts.activationUSD, stepUSD: ts.stepUSD,
                       });
                       // Active once the trail has triggered AND the stop is at/into profit.
                       const intoProfit = activeTrade.side === 'buy'
                         ? activeTrade.sl >= activeTrade.entryPrice
                         : activeTrade.sl <= activeTrade.entryPrice;
                       trailingActive = trail.active && intoProfit;
+                      }
                     }
                     return (
                       <TradingViewWidget
