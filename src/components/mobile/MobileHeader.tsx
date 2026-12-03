@@ -2,6 +2,7 @@ import React, { useState, useEffect } from 'react';
 import { Globe, Sun, Moon, Bell, User, Activity } from 'lucide-react';
 import { Language } from '../../lib/i18n';
 import { getOpenStockExchanges } from '../../lib/marketHours';
+import { BASE_URL } from '../../lib/firebase';
 
 interface MobileHeaderProps {
   title: string;
@@ -59,12 +60,18 @@ export function MobileHeader({
   const [showLang, setShowLang] = useState(false);
   const [now, setNow] = useState(() => new Date());
   useEffect(() => {
-    try { setLogo(localStorage.getItem('finalyze_custom_logo')); } catch {}
-    const h = () => { try { setLogo(localStorage.getItem('finalyze_custom_logo')); } catch {} };
+    const readLogo = () => {
+      try {
+        const em = (userEmail || '').toLowerCase().trim();
+        return (em && localStorage.getItem('finalyze_custom_logo_' + em)) || localStorage.getItem('finalyze_custom_logo');
+      } catch { return null; }
+    };
+    setLogo(readLogo());
+    const h = () => setLogo(readLogo());
     window.addEventListener('storage', h);
     const iv = setInterval(() => setNow(new Date()), 60000);
     return () => { window.removeEventListener('storage', h); clearInterval(iv); };
-  }, []);
+  }, [userEmail]);
   const isAr = lang === 'ar';
 
   // The auto-analysis button sits in the MIDDLE of the icon row and is larger
@@ -180,7 +187,7 @@ export function MobileHeader({
             }}
           >
             <img
-              src={logo || 'https://joseph-trading.vercel.app/logo.png'}
+              src={logo || `${BASE_URL}logo.png`}
               alt="JT"
               style={{ width: '100%', height: '100%', objectFit: 'cover' }}
             />
