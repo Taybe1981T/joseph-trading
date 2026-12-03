@@ -74,13 +74,15 @@ export interface TradingValuesConfig {
 
 export const TRADING_VALUES_DOC = 'trading_values';
 export const TRADING_VALUES_STORAGE_KEY = 'finalyze_trading_values_v1';
-const LOT_SCHEMA_VERSION = 2;
+// v3: non-crypto SL/TP calibrated per $1,000 (was per $10,000).
+const LOT_SCHEMA_VERSION = 3;
 const LEGACY_MEDIUM_LOT = 0.1;
 
-// "Current defaults" = the values the platform uses today at a $10,000
-// account: category base lot, calcRiskUSD($10k) = $60 SL / $120 TP and the
-// standard trailing rule ($5 activation / $2 step).
-const DEFAULT_RISK = calcRiskUSD(10000);
+// "Current defaults" = the values the platform uses today at a $1,000
+// account baseline: category base lot, $15 SL / $30 TP per $1,000 and the
+// standard trailing rule ($5 activation / $2 step). Values scale linearly
+// with balanceThousands(balance).
+const DEFAULT_RISK_PER_1K = calcRiskUSD(1000);
 
 // Crypto stops/targets are DOLLAR budgets per $1,000 of balance, independently
 // editable per liquidity tier in the developer panel:
@@ -133,8 +135,8 @@ export function defaultCategoryTradingValues(category: string): CategoryTradingV
   }
   return {
     lotSize: baseQtyPerCategory(cat),
-    stopLossUSD: DEFAULT_RISK.slUsd,
-    takeProfitUSD: DEFAULT_RISK.tpUsd,
+    stopLossUSD: DEFAULT_RISK_PER_1K.slUsd,
+    takeProfitUSD: DEFAULT_RISK_PER_1K.tpUsd,
     trailingActivationUSD: 5,
     trailingStepUSD: 2,
   };
@@ -176,10 +178,16 @@ export function normalizeTradingValues(raw: any): TradingValuesConfig {
     const value = src && typeof src === 'object' ? src : {};
 
     if (cat !== 'crypto') {
+      const storedSl = positiveNumber(value.stopLossUSD, def.stopLossUSD);
+      const storedTp = positiveNumber(value.takeProfitUSD, def.takeProfitUSD);
+      // v3 migration: non-crypto SL/TP were calibrated at $10,000. Convert to
+      // per-$1,000 so the effective applied amount stays identical at the same
+      // balance (applied = value * balanceThousands). Guarded by schema version.
+      const needsPer1kMigration = Number(raw?.lotSchemaVersion || 0) < 3;
       cats[cat] = {
         lotSize: positiveNumber(value.lotSize, def.lotSize),
-        stopLossUSD: positiveNumber(value.stopLossUSD, def.stopLossUSD),
-        takeProfitUSD: positiveNumber(value.takeProfitUSD, def.takeProfitUSD),
+        stopLossUSD: needsPer1kMigration ? roundN(storedSl / 10, 2) : storedSl,
+        takeProfitUSD: needsPer1kMigration ? roundN(storedTp / 10, 2) : storedTp,
         trailingActivationUSD: positiveNumber(value.trailingActivationUSD, def.trailingActivationUSD),
         trailingStepUSD: positiveNumber(value.trailingStepUSD, def.trailingStepUSD),
       };
@@ -549,13 +557,13 @@ function signalLevels(args: {
 }
 
 /**
- * Scale for the developer's fixed non-crypto SL/TP budgets. They are stored at
- * the $10,000 calibration point (DEFAULT_RISK = calcRiskUSD(10000)), so:
- *   $1,000 -> ×0.1   ·   $10,000 -> ×1   ·   $20,000 -> ×2
+ * Scale for the developer's fixed non-crypto SL/TP budgets. Values are stored
+ * per $1,000 of balance, so:
+ *   $1,000 -> ×1   ·   $10,000 -> ×10   ·   $20,000 -> ×20
  * Exported so the manual ticket prefill uses the exact same maths.
  */
 export function fixedRiskScale(balance: number): number {
-  return balanceThousands(balance) / 10;
+  return balanceThousands(balance);
 }
 
 /**
@@ -599,10 +607,8 @@ export function resolveRiskLevels(args: {
 
   const fixed = getTradingValuesOverride(cat);
   if (fixed) {
-    // Fixed non-crypto budgets are calibrated at a $10,000 balance (the
-    // DEFAULT_RISK defaults: $60 SL / $120 TP). Scale them proportionally with
-    // the account exactly like the crypto per-$1,000 budgets, so a balance
-    // increase never leaves the stop/target at a stale small value.
+    // Fixed non-crypto budgets are stored per $1,000 of balance. Scale them
+    // linearly with the account (same rule as crypto per-$1,000 budgets).
     const scale = fixedRiskScale(balance);
     const slBudget = fixed.slUsd * scale;
     const tpBudget = fixed.tpUsd * scale;

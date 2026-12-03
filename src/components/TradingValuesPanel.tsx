@@ -38,9 +38,9 @@ const TIER_LABEL: Record<CryptoTierKey, { ar: string; en: string }> = {
 };
 
 const FIELDS: Array<{ key: FieldKey; ar: string; en: string; hintAr: string; hintEn: string }> = [
-  { key: 'lotSize', ar: 'حجم اللوت', en: 'Lot Size', hintAr: 'يُفرض بدل اللوت المتغيّر مع الرصيد', hintEn: 'Forced instead of the balance-scaled lot' },
-  { key: 'stopLossUSD', ar: 'وقف الخسارة ($)', en: 'Stop Loss ($)', hintAr: 'القيمة عند رصيد 10000$ — تتضاعف مع الرصيد', hintEn: 'Value at a $10,000 balance — scales with balance' },
-  { key: 'takeProfitUSD', ar: 'أخذ الربح ($)', en: 'Take Profit ($)', hintAr: 'القيمة عند رصيد 10000$ — تتضاعف مع الرصيد', hintEn: 'Value at a $10,000 balance — scales with balance' },
+  { key: 'lotSize', ar: 'حجم اللوت', en: 'Lot Size', hintAr: 'لوت أساسي لكل 1000$ — يتدرج مع الرصيد', hintEn: 'Base lot per $1,000 — scales with balance' },
+  { key: 'stopLossUSD', ar: 'وقف الخسارة ($)', en: 'Stop Loss ($)', hintAr: 'قيمة ثابتة لكل 1000$ من الرصيد — تُطبّق كما هي وتتدرج صعوداً/نزولاً', hintEn: 'Fixed value per $1,000 of balance — applied as-is and scales up/down' },
+  { key: 'takeProfitUSD', ar: 'أخذ الربح ($)', en: 'Take Profit ($)', hintAr: 'قيمة ثابتة لكل 1000$ من الرصيد — تُطبّق كما هي وتتدرج صعوداً/نزولاً', hintEn: 'Fixed value per $1,000 of balance — applied as-is and scales up/down' },
 ];
 
 function fieldLabel(f: { ar: string; en: string }, isAr: boolean): string {
@@ -336,8 +336,8 @@ export default function TradingValuesPanel({ lang }: Props) {
           </button>
           <span className="text-base md:text-[20px] text-slate-500 self-center font-bold">
             {isAr
-              ? 'الافتراضي: لوت الفئة الأساسي · وقف/هدف 60$/120$ · كريبتو: قوي 0.01 و50$/100$ · متوسط 10 و30$/60$ · ضعيف 10 و10$/20$ لكل 1000$ · ترينلغ 5$/2$'
-              : 'Defaults: category base lot · SL/TP $60/$120 · crypto: high 0.01 & $50/$100 · medium 10 & $30/$60 · weak 10 & $10/$20 per $1,000 · trailing $5/$2'}
+              ? 'الافتراضي: لوت الفئة الأساسي · وقف/هدف 15$/30$ لكل 1000$ · كريبتو: قوي 0.01 و50$/100$ · متوسط 10 و30$/60$ · ضعيف 10 و10$/20$ لكل 1000$ · ترينلغ 5$/2$'
+              : 'Defaults: category base lot · SL/TP $15/$30 per $1,000 · crypto: high 0.01 & $50/$100 · medium 10 & $30/$60 · weak 10 & $10/$20 per $1,000 · trailing $5/$2'}
           </span>
         </div>
       </div>

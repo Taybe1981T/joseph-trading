@@ -387,8 +387,8 @@ export default function TradeNowPage({ lang, user, signals = [], canTrade = true
       return;
     }
     if (fixed) {
-      // Fixed budgets are $10,000-calibrated — scale with the account exactly
-      // like the auto engine's resolveRiskLevels() and the crypto tiers.
+      // Fixed budgets are per-$1,000 — scale with the account exactly like
+      // resolveRiskLevels() and the crypto tiers.
       const scale = fixedRiskScale(balance);
       setSlPrice((prev) => {
         const next = (fixed.slUsd * scale).toFixed(2);
