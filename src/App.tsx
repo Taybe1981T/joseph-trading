@@ -1684,10 +1684,14 @@ const isDeveloperSession = () => {
           const newPrimary = res.primaryMetCount ?? 4;
           const primaryDrop = oldPrimary - newPrimary;
 
-          // Allow UPGRADE always (strong_buy > buy)
+          // Allow UPGRADE always (strong_buy > buy) and also replace with a
+          // clearly stronger signal (higher confidence at same rank), so a fresh
+          // manual/auto re-analysis can surface the better opportunity.
           const newRank = signalRank[res.signal] || 0;
           const oldRank = signalRank[existing.signal] || 0;
-          if (newRank > oldRank) {
+          const newConf = Number(res.confidence) || 0;
+          const oldConf = Number(existing.confidence) || 0;
+          if (newRank > oldRank || (newRank === oldRank && newConf > oldConf)) {
             updated = updated.map(s => s.symbol === res.symbol ? res : s);
             changed = true;
           }
@@ -1700,16 +1704,18 @@ const isDeveloperSession = () => {
           return;
         }
 
-        // ΓöÇΓöÇ Past min hold: allow normal signal evolution ΓöÇΓöÇ
+        // ── Past min hold: allow normal signal evolution ──
         // Still require market data change for downgrade
         const oldPrimary = existing.primaryMetCount ?? 4;
         const newPrimary = res.primaryMetCount ?? 4;
         const primaryDrop = oldPrimary - newPrimary;
         const newRank = signalRank[res.signal] || 0;
         const oldRank = signalRank[existing.signal] || 0;
+        const newConf = Number(res.confidence) || 0;
+        const oldConf = Number(existing.confidence) || 0;
 
-        if (newRank >= oldRank) {
-          // Upgrade or same: always apply
+        if (newRank > oldRank || (newRank === oldRank && newConf >= oldConf)) {
+          // Upgrade or same rank with equal/stronger confidence: apply.
           updated = updated.map(s => s.symbol === res.symbol ? res : s);
           changed = true;
         } else if (primaryDrop >= 2 && hasRealMarketChange(existing, res)) {
@@ -1717,7 +1723,7 @@ const isDeveloperSession = () => {
           updated = updated.map(s => s.symbol === res.symbol ? res : s);
           changed = true;
         }
-        // else: no meaningful change ΓåÆ keep existing
+        // else: no meaningful change → keep existing
       } else {
         // ΓöÇΓöÇ Brand new symbol: add to top signals ΓöÇΓöÇ
         updated.unshift(res);
